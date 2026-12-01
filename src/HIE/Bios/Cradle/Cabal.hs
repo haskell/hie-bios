@@ -14,6 +14,7 @@ module HIE.Bios.Cradle.Cabal
   -- * Internals (exposed for tests)
   isCabalMultipleCompSupported,
   cabalBuildDir,
+  extractLastMarkedCabalOutput,
   )
   where
 
@@ -716,6 +717,34 @@ cabalExecGhc :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -
 cabalExecGhc l cacheDir vs projectFile wdir args = do
   cabalProcess l cacheDir vs projectFile wdir "v2-exec" $ ["ghc", "-v0", "--"] ++ args
 
+-- | Extract the contents of the last @-----BEGIN CABAL OUTPUT-----@ /
+-- @-----END CABAL OUTPUT-----@ block emitted by @cabal -vnormal+markoutput@.
+--
+-- Debug builds of cabal (and any invocation that emits warnings, e.g. about the
+-- project configuration) print extra, non-JSON output before the actual JSON
+-- payload. When markoutput is enabled cabal wraps each of its output blocks in
+-- the BEGIN/END markers; the JSON we care about is the *last* such block.
+-- If no markers are present we fall back to the raw input so that behaviour is
+-- unchanged for cabal versions that do not support markoutput.
+extractLastMarkedCabalOutput :: T.Text -> T.Text
+extractLastMarkedCabalOutput out =
+  case filter fst markedBlocks of
+    []     -> out
+    blocks ->
+      let (_, payload) = last blocks
+      in T.dropWhileEnd (== '\n') (T.dropWhile (== '\n') payload)
+  where
+    beginMarker = "-----BEGIN CABAL OUTPUT-----"
+    endMarker   = "-----END CABAL OUTPUT-----"
+    -- Split into (isBeginMarkerLine, payload) pairs.
+    markedBlocks = go (T.lines out)
+    go [] = []
+    go (l : ls)
+      | T.isPrefixOf beginMarker l =
+          let (payload, rest) = span (not . T.isPrefixOf endMarker) ls
+          in (True, T.unlines payload) : go (drop 1 rest)
+      | otherwise = (False, T.empty) : go ls
+
 callCabalPathForCompilerPath :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -> FilePath -> CradleProjectConfig -> CradleLoadResultT IO (Maybe FilePath)
 callCabalPathForCompilerPath l cacheDir vs workDir projectFile = do
   isCabalPathSupported vs >>= \case
@@ -723,13 +752,21 @@ callCabalPathForCompilerPath l cacheDir vs workDir projectFile = do
     True -> do
       buildDir <- liftIO $ cabalBuildDir cacheDir workDir
       let
-        args = [ "--builddir=" <> buildDir, "path", "--output-format=json" ]
+        args = [ "--builddir=" <> buildDir, "path", "--output-format=json"
+               , "-vnormal+markoutput"
+               ]
             <> projectFileProcessArgs projectFile
         bs = BS.fromStrict . T.encodeUtf8 . T.pack
         parse_compiler_path = Aeson.parseEither ((.: "compiler") >=>  (.: "path")) <=< Aeson.eitherDecode
 
       compiler_info <- Process.readProcessWithCwd_ l workDir "cabal" args ""
-      case parse_compiler_path (bs compiler_info) of
+      -- A debug build of cabal (or any cabal invocation that prints warnings,
+      -- e.g. about the project configuration) emits extra, non-JSON output
+      -- before the actual JSON. `-vnormal+markoutput` wraps every cabal output
+      -- block in `-----BEGIN CABAL OUTPUT-----` / `-----END CABAL OUTPUT-----`
+      -- markers; the JSON we care about is the *last* such block.
+      let marked_json = extractLastMarkedCabalOutput (T.pack compiler_info)
+      case parse_compiler_path (bs marked_json) of
         Left err -> do
           liftIO $ l <& WithSeverity (LogCabalPath $ T.pack err) Warning
           pure Nothing

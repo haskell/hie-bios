@@ -5,6 +5,7 @@ module Main where
 import Test.Tasty
 import Test.Tasty.HUnit
 import HIE.Bios.Config
+import HIE.Bios.Cradle.Cabal (extractLastMarkedCabalOutput)
 import           Data.Aeson.Key ( Key )
 import qualified Data.Aeson.KeyMap as Map
 import           Data.Aeson.Types ( JSONPathElement(..) )
@@ -118,7 +119,25 @@ main = defaultMain $
                       ["program", "shell", "dependency-program", "dependency-shell", "with-ghc"]
         ]
     , assertWarnings "cabal-1.yaml" []
+    -- The cabal-path JSON extractor must pick the last marked output block,
+    -- ignoring any leading debug/warning output (#485).
+    , testCase "cabal path: last marked block" $
+        extractLastMarkedCabalOutput markedWithNoise
+          @?= "{\"compiler\":{\"path\":\"/opt/ghc/bin/ghc\"}}"
+    , testCase "cabal path: no markers falls back to raw" $
+        extractLastMarkedCabalOutput plainJson @?= plainJson
     ]
+  where
+    markedWithNoise =
+      "Warning: unknown project field\n"
+        <> "-----BEGIN CABAL OUTPUT-----\n"
+        <> "{\"compiler\":{\"path\":\"/wrong/path\"}}\n"
+        <> "-----END CABAL OUTPUT-----\n"
+        <> "some trailing noise\n"
+        <> "-----BEGIN CABAL OUTPUT-----\n"
+        <> "{\"compiler\":{\"path\":\"/opt/ghc/bin/ghc\"}}\n"
+        <> "-----END CABAL OUTPUT-----\n"
+    plainJson = "{\"compiler\":{\"path\":\"/opt/ghc/bin/ghc\"}}"
 
 assertWarnings :: FilePath -> [ConfigWarning] -> TestTree
 assertWarnings fp expected = testCase (fp ++ " (warnings)") $ do
