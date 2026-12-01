@@ -220,15 +220,15 @@ cabalAction cradles workDir mc l projectFile fp loadStyle = do
     runCabalToGetGhcOptions progVersions cabalArgs = do
       cabalFeatures <- determineCabalLoadFeature progVersions
       let
-        cacheDir = cradleCacheDirResolved cradles
+        cacheRootDir = cradleCacheRootDirResolved cradles
         -- The preferred way of loading ghc-options. Requires cabal 3.16
-        cabalWithReplProc = cabalLoadFilesWithRepl l cacheDir projectFile workDir cabalArgs
+        cabalWithReplProc = cabalLoadFilesWithRepl l cacheRootDir projectFile workDir cabalArgs
         -- Legacy way of loading ghc-options.
         -- Supports multi-repl and the deprecated single file mode.
-        cabalWithGhcShimWrapper = cabalLoadFilesBefore315 l cacheDir progVersions projectFile workDir cabalArgs
+        cabalWithGhcShimWrapper = cabalLoadFilesBefore315 l cacheRootDir progVersions projectFile workDir cabalArgs
         -- Legacy way of loading ghc-options.
         -- This should only be used for project with Custom setups that are older than lib:Cabal 3.16.
-        cabalWithGhcShimWrapperSingleTarget = cabalLoadFilesBefore315 l cacheDir progVersions projectFile workDir (demoteToSingleLoadModeTarget cabalArgs)
+        cabalWithGhcShimWrapperSingleTarget = cabalLoadFilesBefore315 l cacheRootDir progVersions projectFile workDir (demoteToSingleLoadModeTarget cabalArgs)
 
       cabalProc <- case cabalFeatures of
         CabalWithRepl -> cabalWithReplProc
@@ -284,15 +284,15 @@ cabalAction cradles workDir mc l projectFile fp loadStyle = do
 runCabalGhcCmd :: ResolvedCradles a -> FilePath -> LogAction IO (WithSeverity Log) -> CradleProjectConfig -> [String] -> IO (CradleLoadResult String)
 runCabalGhcCmd cs wdir l projectFile args = runCradleResultT $ do
   let vs = cradleProgramVersions cs
-  callCabalPathForCompilerPath l (cradleCacheDirResolved cs) vs wdir projectFile >>= \case
+  callCabalPathForCompilerPath l (cradleCacheRootDirResolved cs) vs wdir projectFile >>= \case
     Just p -> Process.readProcessWithCwd_ l wdir p args ""
     Nothing -> do
-      buildDir <- liftIO $ cabalBuildDir (cradleCacheDirResolved cs) wdir
+      CacheDir buildDir <- liftIO $ cabalBuildDir (cradleCacheRootDirResolved cs) wdir
       -- Workaround for a cabal-install bug on 3.0.0.0:
       -- ./dist-newstyle/tmp/environment.-24811: createDirectory: does not exist (No such file or directory)
       liftIO $ createDirectoryIfMissing True (buildDir </> "tmp")
       -- Need to pass -v0 otherwise we get "resolving dependencies..."
-      cabalProc <- cabalExecGhc l (cradleCacheDirResolved cs) vs projectFile wdir args
+      cabalProc <- cabalExecGhc l (cradleCacheRootDirResolved cs) vs projectFile wdir args
       Process.readProcessWithCwd' l cabalProc ""
 
 processCabalLoadMode :: MonadIO m => LogAction IO (WithSeverity Log) -> ResolvedCradles a -> ProgramVersions -> CradleProjectConfig -> [Char] -> Maybe FilePath -> TargetWithContext -> LoadMode -> m (LoadModeTargets, [FilePath], [FilePath])
@@ -396,9 +396,9 @@ processCabalLoadMode l cradles progVersions projectFile workDir mc fpc loadStyle
 
       pure (MultipleTargets fpModule (withExtraTargets extraModules) extraComponents usesResponseFiles, fp:allFiles, mergedDeps)
 
-cabalLoadFilesWithRepl :: LogAction IO (WithSeverity Log) -> CacheDir -> CradleProjectConfig -> FilePath -> LoadModeTargets -> CradleLoadResultT IO CreateProcess
+cabalLoadFilesWithRepl :: LogAction IO (WithSeverity Log) -> CacheRootDir -> CradleProjectConfig -> FilePath -> LoadModeTargets -> CradleLoadResultT IO CreateProcess
 cabalLoadFilesWithRepl l cacheDir projectFile workDir args = do
-  buildDir <- liftIO $ cabalBuildDir cacheDir workDir
+  CacheDir buildDir <- liftIO $ cabalBuildDir cacheDir workDir
   newEnvironment <- liftIO Process.getCleanEnvironment
   wrapper_fp <- liftIO $ withReplWrapperTool l cacheDir (proc "ghc") workDir
   let
@@ -486,7 +486,7 @@ processCabalWrapperArgs args =
 -- them.
 -- ----------------------------------------------------------------------------
 
-cabalLoadFilesBefore315 :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -> CradleProjectConfig -> [Char] -> LoadModeTargets -> CradleLoadResultT IO CreateProcess
+cabalLoadFilesBefore315 :: LogAction IO (WithSeverity Log) -> CacheRootDir -> ProgramVersions -> CradleProjectConfig -> [Char] -> LoadModeTargets -> CradleLoadResultT IO CreateProcess
 cabalLoadFilesBefore315 l cacheDir progVersions projectFile workDir args = do
   let cabalCommand = "v2-repl"
   cabalProcess l cacheDir progVersions projectFile workDir cabalCommand (renderLoadModeTargets CabalWithGhcShimWrapper args) `modCradleError` \err -> do
@@ -502,7 +502,7 @@ cabalLoadFilesBefore315 l cacheDir progVersions projectFile workDir args = do
 -- to the custom ghc wrapper via 'hie_bios_ghc' environment variable which
 -- the custom ghc wrapper may use as a fallback if it can not respond to certain
 -- queries, such as ghc version or location of the libdir.
-cabalProcess :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -> CradleProjectConfig -> FilePath -> String -> [String] -> CradleLoadResultT IO CreateProcess
+cabalProcess :: LogAction IO (WithSeverity Log) -> CacheRootDir -> ProgramVersions -> CradleProjectConfig -> FilePath -> String -> [String] -> CradleLoadResultT IO CreateProcess
 cabalProcess l cacheDir vs cabalProject workDir command args = do
   ghcDirs@(ghcBin, libdir) <- callCabalPathForCompilerPath l cacheDir vs workDir cabalProject >>= \case
     Just p -> do
@@ -530,7 +530,7 @@ cabalProcess l cacheDir vs cabalProject workDir command args = do
     setupCabalCommand :: FilePath -> IO CreateProcess
     setupCabalCommand ghcPkgPath = do
       wrapper_fp <- withGhcWrapperTool l cacheDir (proc "ghc") workDir
-      buildDir <- cabalBuildDir cacheDir workDir
+      CacheDir buildDir <- cabalBuildDir cacheDir workDir
       let extraCabalArgs =
             [ "--builddir=" <> buildDir
             , command
@@ -589,8 +589,8 @@ cabalGhcDirs l cabalProject workDir = do
 --
 -- Here, we restore the wrapper-shims, if necessary, thus the returned filepath
 -- can be passed to 'cabal' without further modifications.
-withGhcPkgTool :: CacheDir -> FilePath -> FilePath -> IO FilePath
-withGhcPkgTool cacheDir ghcPathAbs libdir = do
+withGhcPkgTool :: CacheRootDir -> FilePath -> FilePath -> IO FilePath
+withGhcPkgTool cacheRootDir ghcPathAbs libdir = do
   let ghcName = takeFileName ghcPathAbs
       -- TODO: check for existence
       ghcPkgPath = guessGhcPkgFromGhc ghcName
@@ -626,7 +626,8 @@ withGhcPkgTool cacheDir ghcPathAbs libdir = do
                       ]
             ]
           srcHash = show (fingerprintString contents)
-      cacheFileIn cacheDir "ghc-pkg" srcHash $ \wrapperFp -> writeFile wrapperFp contents
+      -- Cache the `ghc-pkg` wrapper in the `$XDG_CACHE_HOME/hie-bios`
+      cacheFileIn (CacheDir $ unCacheRootDir cacheRootDir) "ghc-pkg" srcHash $ \wrapperFp -> writeFile wrapperFp contents
 
     -- Escape the filepath and trim excess newlines added by 'escapeArgs'
     escapeFilePath fp = trimEnd $ escapeArgs [fp]
@@ -641,9 +642,9 @@ type GhcProc = [String] -> CreateProcess
 -- | Generate a fake GHC that can be passed to cabal or stack
 -- when run with --interactive, it will print out its
 -- command-line arguments and exit
-withGhcWrapperTool :: LogAction IO (WithSeverity Log) -> CacheDir -> GhcProc -> FilePath -> IO FilePath
-withGhcWrapperTool l cacheDir mkGhcCall wdir = do
-  withWrapperTool l cacheDir mkGhcCall wdir "wrapper" cabalWrapperHs cabalWrapper
+withGhcWrapperTool :: LogAction IO (WithSeverity Log) -> CacheRootDir -> GhcProc -> FilePath -> IO FilePath
+withGhcWrapperTool l cacheRootDir mkGhcCall wdir = do
+  withWrapperTool l cacheRootDir mkGhcCall wdir "wrapper" cabalWrapperHs cabalWrapper
 
 -- | Generate a script/binary that can be passed to cabal's '--with-repl'.
 -- On windows, this compiles a Haskell file, while on other systems, we persist
@@ -651,16 +652,17 @@ withGhcWrapperTool l cacheDir mkGhcCall wdir = do
 --
 -- 'GhcProc' is unused on other platforms.
 --
-withReplWrapperTool :: LogAction IO (WithSeverity Log) -> CacheDir -> GhcProc -> FilePath -> IO FilePath
+withReplWrapperTool :: LogAction IO (WithSeverity Log) -> CacheRootDir -> GhcProc -> FilePath -> IO FilePath
 withReplWrapperTool l cacheDir mkGhcCall wdir =
   withWrapperTool l cacheDir mkGhcCall wdir "repl-wrapper" cabalWithReplWrapperHs cabalWithReplWrapper
 
-withWrapperTool :: LogAction IO (WithSeverity Log) -> CacheDir -> GhcProc -> String -> FilePath -> String -> String -> IO FilePath
-withWrapperTool l cacheDir mkGhcCall wdir baseName windowsWrapper unixWrapper = do
+withWrapperTool :: LogAction IO (WithSeverity Log) -> CacheRootDir -> GhcProc -> String -> FilePath -> String -> String -> IO FilePath
+withWrapperTool l cacheRootDir mkGhcCall wdir baseName windowsWrapper unixWrapper = do
   let wrapperContents = if isWindows then windowsWrapper else unixWrapper
       withExtension fp = if isWindows then fp <.> "exe" else fp
       srcHash = show (fingerprintString wrapperContents)
-  cacheFileIn cacheDir (withExtension baseName) srcHash $ \wrapper_fp ->
+  -- The wrapper tool is cached in `$XDG_CACHE_HOME/hie-bios`, no sub directory
+  cacheFileIn (CacheDir $ unCacheRootDir cacheRootDir) (withExtension baseName) srcHash $ \wrapper_fp ->
     if isWindows
     then
       withSystemTempDirectory "hie-bios" $ \ tmpDir -> do
@@ -693,11 +695,11 @@ projectLocationOrDefault = \case
 
 -- | Given the cache root and the work directory, get the build dir we are
 -- using for cabal.
-cabalBuildDir :: CacheDir -> FilePath -> IO FilePath
-cabalBuildDir (CacheDir cacheDir) workDir = do
+cabalBuildDir :: CacheRootDir -> FilePath -> IO CacheDir
+cabalBuildDir (CacheRootDir cacheDir) workDir = do
   abs_work_dir <- makeAbsolute workDir
   let dirHash = show (fingerprintString abs_work_dir)
-  pure $ cacheDir </> ("dist-" <> filter (not . isSpace) (takeBaseName abs_work_dir)<>"-"<>dirHash)
+  pure $ CacheDir $ cacheDir </> ("dist-" <> filter (not . isSpace) (takeBaseName abs_work_dir) <> "-" <> dirHash)
 
 -- |Find .cabal files in the given directory.
 --
@@ -712,16 +714,16 @@ findCabalFiles wdir = do
 -- cabal process wrappers and helpers
 -- ----------------------------------------------------------------------------
 
-cabalExecGhc :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -> CradleProjectConfig -> FilePath -> [String] -> CradleLoadResultT IO CreateProcess
-cabalExecGhc l cacheDir vs projectFile wdir args = do
-  cabalProcess l cacheDir vs projectFile wdir "v2-exec" $ ["ghc", "-v0", "--"] ++ args
+cabalExecGhc :: LogAction IO (WithSeverity Log) -> CacheRootDir -> ProgramVersions -> CradleProjectConfig -> FilePath -> [String] -> CradleLoadResultT IO CreateProcess
+cabalExecGhc l cacheRootDir vs projectFile wdir args = do
+  cabalProcess l cacheRootDir vs projectFile wdir "v2-exec" $ ["ghc", "-v0", "--"] ++ args
 
-callCabalPathForCompilerPath :: LogAction IO (WithSeverity Log) -> CacheDir -> ProgramVersions -> FilePath -> CradleProjectConfig -> CradleLoadResultT IO (Maybe FilePath)
+callCabalPathForCompilerPath :: LogAction IO (WithSeverity Log) -> CacheRootDir -> ProgramVersions -> FilePath -> CradleProjectConfig -> CradleLoadResultT IO (Maybe FilePath)
 callCabalPathForCompilerPath l cacheDir vs workDir projectFile = do
   isCabalPathSupported vs >>= \case
     False -> pure Nothing
     True -> do
-      buildDir <- liftIO $ cabalBuildDir cacheDir workDir
+      CacheDir buildDir <- liftIO $ cabalBuildDir cacheDir workDir
       let
         args = [ "--builddir=" <> buildDir, "path", "--output-format=json" ]
             <> projectFileProcessArgs projectFile

@@ -28,7 +28,7 @@ import HIE.Bios.Cradle.Utils (expandGhcOptionResponseFile)
 import HIE.Bios.Environment (extractUnits)
 import qualified HIE.Bios.Ghc.Gap as Gap
 import HIE.Bios.Process (cacheFileIn)
-import HIE.Bios.Types (CacheDir (..), LoadMode (..), TargetWithContext (..))
+import HIE.Bios.Types (CacheDir (..), CacheRootDir (..), LoadMode (..), TargetWithContext (..))
 import System.Directory
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath (makeRelative, (</>))
@@ -253,8 +253,8 @@ cabalTestCases cabalDep extraGhcDep =
       initCradle "B.hs"
       assertCradle isCabalCradle
       root <- askRoot
-      cacheDir <- askCacheDir
-      buildDir <- liftIO $ do
+      cacheDir <- askCacheRootDir
+      CacheDir buildDir <- liftIO $ do
         cabalBuildDir cacheDir root
       -- use --multi-repl, as that was the codepath with the bug
       loadFileGhc $ TargetWithContext "B.hs" []
@@ -267,7 +267,7 @@ cabalTestCases cabalDep extraGhcDep =
         assertBool "build dir does not exist" buildDirExists
   , biosTestCase "custom cache dir" $ runTestEnv "./simple-cabal" $
       withSystemTempDirectory "hie-bios-custom-cache-dir" $ \cacheRoot -> do
-        initCradleWithConfig defaultCradleRunConfig { cradleCacheDir = Just (CacheDir cacheRoot) } "B.hs"
+        initCradleWithConfig defaultCradleRunConfig { cradleCacheRootDir = Just (CacheRootDir cacheRoot) } "B.hs"
         assertCradle isCabalCradle
         loadComponentOptions $ TargetWithContext "B.hs" []
         _ <- assertLoadSuccess

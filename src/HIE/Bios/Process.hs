@@ -10,7 +10,6 @@ module HIE.Bios.Process
   , readProcessWithOutputs
   , getCleanEnvironment
   -- * File Caching
-  , cacheFile
   , cacheFileIn
   -- * Find file utilities
   , findFileUpwards
@@ -45,7 +44,6 @@ import System.IO.Temp
 import HIE.Bios.Types
 import Control.Monad.Extra (unlessM)
 import System.PosixCompat (setFileMode, accessModes)
-import HIE.Bios.Environment (getCacheDir)
 
 -- | Wrapper around 'readCreateProcess' that sets the working directory and
 -- clears the environment, suitable for invoking cabal/stack and raw ghc commands.
@@ -144,7 +142,7 @@ readProcessWithOutputs outputNames l workDir cp = flip runContT return $ do
 
 -- | Create and cache a file in hie-bios's cache directory.
 --
--- @'cacheFile' fpName srcHash populate@. 'fpName' is the pattern name of the
+-- @'cacheFileIn' cacheDir fpName srcHash populate@. 'fpName' is the pattern name of the
 -- cached file you want to create. 'srcHash' is the hash that is appended to
 -- the file pattern and is expected to change whenever you want to invalidate
 -- the cache.
@@ -155,13 +153,6 @@ readProcessWithOutputs outputNames l workDir cp = flip runContT return $ do
 -- If the file does not exist yet, 'populate' is invoked with cached file
 -- location and it is expected that the caller persists the given filepath in
 -- the File System.
-cacheFile :: FilePath -> String -> (FilePath -> IO ()) -> IO FilePath
-cacheFile fpName srcHash populate = do
-  cacheDir <- getCacheDir ""
-  cacheFileIn cacheDir fpName srcHash populate
-
--- | 'cacheFile' with the cache directory given explicitly instead of resolved
--- from the environment.
 cacheFileIn :: CacheDir -> FilePath -> String -> (FilePath -> IO ()) -> IO FilePath
 cacheFileIn (CacheDir cacheDir) fpName srcHash populate = do
   createDirectoryIfMissing True cacheDir

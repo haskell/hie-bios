@@ -1,6 +1,17 @@
 {-# LANGUAGE RecordWildCards, CPP #-}
 {-# LANGUAGE TupleSections #-}
-module HIE.Bios.Environment (initSession, initSession', getRuntimeGhcLibDir, getRuntimeGhcVersion, makeDynFlagsAbsolute, makeTargetsAbsolute, getCacheDir, resolveCacheDir, addCmdOpts, extractUnits) where
+module HIE.Bios.Environment (
+  initSession,
+  initSession',
+  getRuntimeGhcLibDir,
+  getRuntimeGhcVersion,
+  makeDynFlagsAbsolute,
+  makeTargetsAbsolute,
+  resolveCacheRootDir,
+  resolveCacheDirIn,
+  addCmdOpts,
+  extractUnits,
+) where
 
 import GHC (GhcMonad)
 import qualified GHC as G
@@ -41,7 +52,7 @@ initSession = initSession' Nothing
 -- | 'initSession' with caches placed under the given root instead of resolved
 -- from the environment.
 initSession' :: (GhcMonad m)
-    => Maybe CacheDir
+    => Maybe CacheRootDir
     -> ComponentOptions
     -> m [G.Target]
 initSession' mCacheRoot ComponentOptions {..} = do
@@ -49,7 +60,7 @@ initSession' mCacheRoot ComponentOptions {..} = do
     -- GHC options will create incompatible interface files.
     let opts_hash = Text.unpack $ Text.Encoding.decodeUtf8 $ encode $ H.finalize $ H.updates H.init $ map (Text.Encoding.encodeUtf8 . Text.pack) componentOptions
 
-    cache_dir <- liftIO $ resolveCacheDir opts_hash mCacheRoot
+    cache_dir <- liftIO $ resolveCacheDirIn opts_hash mCacheRoot
 
     -- Plan:
     -- - Extract `-unit @resp_file` options if present
@@ -172,13 +183,17 @@ getCacheDir fp = do
                          mbEnvCacheDirectory
   return (CacheDir (cacheBaseDir </> fp))
 
+resolveCacheRootDir :: Maybe CacheRootDir -> IO CacheRootDir
+resolveCacheRootDir mCacheRoot =
+  CacheRootDir . unCacheDir <$> resolveCacheDirIn "" mCacheRoot
+
 -- | Resolve a cache directory root, appending @suffix@ and making it absolute.
 -- An explicit path is used as given. 'Nothing' falls back to 'getCacheDir'.
-resolveCacheDir :: FilePath -> Maybe CacheDir -> IO CacheDir
-resolveCacheDir suffix mCacheRoot = do
+resolveCacheDirIn :: FilePath -> Maybe CacheRootDir -> IO CacheDir
+resolveCacheDirIn suffix mCacheRoot = do
   resolved <- case mCacheRoot of
     Nothing -> fmap unCacheDir (getCacheDir suffix)
-    Just cacheRoot -> pure ((</> suffix) (unCacheDir cacheRoot))
+    Just cacheRoot -> pure ((</> suffix) (unCacheRootDir cacheRoot))
   fmap CacheDir (makeAbsolute resolved)
 
 ----------------------------------------------------------------

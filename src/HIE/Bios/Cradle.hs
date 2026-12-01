@@ -54,7 +54,7 @@ import System.IO (hClose, hPutStr)
 import System.IO.Temp
 
 import HIE.Bios.Config
-import HIE.Bios.Environment (resolveCacheDir)
+import HIE.Bios.Environment (resolveCacheRootDir)
 import HIE.Bios.Types hiding (ActionName(..))
 import qualified HIE.Bios.Process as Process
 import qualified HIE.Bios.Types as Types
@@ -120,8 +120,8 @@ getCradleWithConfig :: Show a => LogAction IO (WithSeverity Log) -> CradleRunCon
 getCradleWithConfig l config buildCustomCradle (cc, wdir) = do
     rcs <- canonicalizeResolvedCradles wdir cs
     liftIO $ l <& WithSeverity (LogAny . T.pack $ "Resolved Cradles " ++ show ((fmap . fmap) (const ()) rcs)) Debug
-    cacheDir <- resolveCacheDir "" (cradleCacheDir config)
-    resolvedCradlesToCradle l buildCustomCradle wdir cacheDir rcs
+    cacheRootDir <- resolveCacheRootDir (cradleCacheRootDir config)
+    resolvedCradlesToCradle l buildCustomCradle wdir cacheRootDir rcs
   where
     cs = resolveCradleTree wdir cc
 
@@ -133,8 +133,8 @@ addActionDeps deps =
       (\(ComponentOptions os' dir ds) -> CradleSuccess (ComponentOptions os' dir (ds `union` deps)))
 
 
-resolvedCradlesToCradle :: Show a => LogAction IO (WithSeverity Log) -> (b -> CradleAction a) -> FilePath -> CacheDir -> [ResolvedCradle b] -> IO (Cradle a)
-resolvedCradlesToCradle logger buildCustomCradle root cacheDir cs = mdo
+resolvedCradlesToCradle :: Show a => LogAction IO (WithSeverity Log) -> (b -> CradleAction a) -> FilePath -> CacheRootDir -> [ResolvedCradle b] -> IO (Cradle a)
+resolvedCradlesToCradle logger buildCustomCradle root cacheRootDir cs = mdo
   let run_ghc_cmd args =
         -- We're being lazy here and just returning the ghc path for the
         -- first non-none cradle. This shouldn't matter in practice: all
@@ -146,7 +146,7 @@ resolvedCradlesToCradle logger buildCustomCradle root cacheDir cs = mdo
               act
               args
   versions <- makeVersions logger root run_ghc_cmd
-  let rcs = ResolvedCradles root cs versions cacheDir
+  let rcs = ResolvedCradles root cs versions cacheRootDir
       cradleActions = [ (c, resolveCradleAction logger buildCustomCradle rcs root c) | c <- cs ]
       err_msg (TargetWithContext fp fps)
         = ["Multi Cradle: No prefixes matched"
@@ -583,7 +583,7 @@ stackAction workDir mc syaml l cs fpc loadStyle = do
   logCradleHasNoSupportForLoadFileWithContext l loadStyle "stack"
   let ghcProc args = proc "stack" (stackYamlProcessArgs syaml <> ["exec", "ghc", "--"] <> args)
   -- Same wrapper works as with cabal
-  wrapper_fp <- withGhcWrapperTool l (cradleCacheDirResolved cs) ghcProc workDir
+  wrapper_fp <- withGhcWrapperTool l (cradleCacheRootDirResolved cs) ghcProc workDir
   let
     fallback = [ comp | Just comp <- [mc] ]
     componentsToLoad = nubOrd <$> mconcat

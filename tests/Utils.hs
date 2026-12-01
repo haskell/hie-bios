@@ -36,7 +36,7 @@ module Utils (
   askLibDirResult,
   askGhcVersion,
   askGhcVersionResult,
-  askCacheDir,
+  askCacheRootDir,
 
   -- * Test setup helpers
   step,
@@ -122,7 +122,7 @@ data TestEnv ext = TestEnv
   , testLibDirResult :: Maybe (CradleLoadResult FilePath)
   , testGhcVersionResult :: Maybe (CradleLoadResult String)
   , testRootDir :: FilePath
-  , testCacheDir :: CacheDir
+  , testCacheRootDir :: CacheRootDir
   , testLogger :: L.LogAction IO (L.WithSeverity HIE.Log)
   , testLoadMode :: LoadMode
   }
@@ -167,15 +167,15 @@ runTestEnv' config localDir act = do
           , testLibDirResult = Nothing
           , testGhcVersionResult = Nothing
           , testRootDir = root'
-          , testCacheDir = cacheDir
+          , testCacheRootDir = cacheDir
           , testLogger = init_logger
           , testLoadMode = testLoadModeConfig config
           }
   localDirAbs <- makeAbsolute $ testProjectRoots config </> localDir
-  withTempCacheRoot $ \ cacheDir@(CacheDir buildDir) -> do
-    wrapper localDirAbs $ \root -> flip evalStateT (mkEnv root cacheDir)  $ do
+  withTempCacheRoot $ \ cacheRootDir -> do
+    wrapper localDirAbs $ \root -> flip evalStateT (mkEnv root cacheRootDir)  $ do
       step $ "Run test in: " <> root
-      step $ "Cache dir:   " <> buildDir
+      step $ "Cache dir:   " <> unCacheRootDir cacheRootDir
       act
   where
     init_logger = LogAction (testStepFunction config)
@@ -277,8 +277,8 @@ askLogger = gets testLogger
 askLoadMode :: TestM LoadMode
 askLoadMode = gets testLoadMode
 
-askCacheDir :: TestM CacheDir
-askCacheDir = gets testCacheDir
+askCacheRootDir :: TestM CacheRootDir
+askCacheRootDir = gets testCacheRootDir
 
 -- ---------------------------------------------------------------------------
 -- Test setup helpers
@@ -311,11 +311,11 @@ findCradleLoc fp = do
 
 initCradle :: FilePath -> TestM ()
 initCradle fp = do
-  cacheLoc <- gets testCacheDir
+  cacheLoc <- gets testCacheRootDir
   let
     conf =
       CradleRunConfig
-        { cradleCacheDir = Just cacheLoc
+        { cradleCacheRootDir = Just cacheLoc
         }
   initCradleWithConfig conf fp
 
@@ -382,7 +382,8 @@ loadFileGhc target = do
   step "Cradle load"
   loadComponentOptions target
   opts <- assertLoadSuccess
-  ifaceCacheRoot <- askCacheDir
+  ifaceCacheRoot <- askCacheRootDir
+  step $ "loadFileGhc with Cache Dir: " ++ unCacheRootDir ifaceCacheRoot
   liftIO $
     G.runGhc (Just libdir) $ do
       let (ini, _) = initSessionWithMessage' (Just ifaceCacheRoot) (Just G.batchMsg) opts
@@ -521,14 +522,14 @@ withTempCopy keep srcDir f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> d
       | otherwise = ignoringIOErrors $ removeDirectoryRecursive dir
     ignoringIOErrors ioe = ioe `C.catch` (\e -> const (return ()) (e :: IOError))
 
-withTempCacheRoot :: (CacheDir -> IO a) -> IO a
+withTempCacheRoot :: (CacheRootDir -> IO a) -> IO a
 withTempCacheRoot f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> do
   C.bracket
     (do
       let
         hieBiosMainTestDir = mainTmpDir </> hIE_BIOS_TEMP_DIR_ROOT
       createDirectoryIfMissing True hieBiosMainTestDir
-      pure $ CacheDir hieBiosMainTestDir
+      pure $ CacheRootDir hieBiosMainTestDir
     )
     cleanup
     f
