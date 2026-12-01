@@ -335,10 +335,16 @@ initCradleWithConfig config fp = do
 
 initImplicitCradle :: FilePath -> TestM ()
 initImplicitCradle fp = do
+  cacheLoc <- gets testCacheRootDir
+  let
+    conf =
+      CradleRunConfig
+        { cradleCacheRootDir = Just cacheLoc
+        }
   a_fp <- normFile fp
   step $ "Loading implicit Cradle for: " <> fp
   logger <- askLogger
-  crd <- liftIO $ loadImplicitCradle logger a_fp
+  crd <- liftIO $ loadImplicitCradleWithConfig logger conf a_fp
   setCradle crd
 
 loadComponentOptions :: TargetWithContext -> TestM ()

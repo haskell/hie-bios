@@ -110,6 +110,7 @@ loadCradleWithOpts :: (Yaml.FromJSON b, Show a) => LogAction IO (WithSeverity Lo
 loadCradleWithOpts l config buildCustomCradle wfile = do
     cradleConfig <- readCradleConfig l wfile
     l <& WithSeverity (LogAny $ T.pack $ "Cradle Config: " ++ show cradleConfig) Debug
+    l <& WithSeverity (LogAny $ T.pack $ "Cradle Run Config: " ++ show config) Debug
     getCradleWithConfig l config buildCustomCradle (cradleConfig, takeDirectory wfile)
 
 getCradle :: Show a => LogAction IO (WithSeverity Log) ->  (b -> CradleAction a) -> (CradleConfig b, FilePath) -> IO (Cradle a)
@@ -119,7 +120,8 @@ getCradle l = getCradleWithConfig l defaultCradleRunConfig
 getCradleWithConfig :: Show a => LogAction IO (WithSeverity Log) -> CradleRunConfig -> (b -> CradleAction a) -> (CradleConfig b, FilePath) -> IO (Cradle a)
 getCradleWithConfig l config buildCustomCradle (cc, wdir) = do
     rcs <- canonicalizeResolvedCradles wdir cs
-    liftIO $ l <& WithSeverity (LogAny . T.pack $ "Resolved Cradles " ++ show ((fmap . fmap) (const ()) rcs)) Debug
+    l <& WithSeverity (LogAny . T.pack $ "Resolved Cradles " ++ show ((fmap . fmap) (const ()) rcs)) Debug
+    l <& WithSeverity (LogAny $ T.pack $ "Resolved Cradles Run Config: " ++ show config) Debug
     cacheRootDir <- resolveCacheRootDir (cradleCacheRootDir config)
     resolvedCradlesToCradle l buildCustomCradle wdir cacheRootDir rcs
   where

@@ -160,41 +160,30 @@ getRuntimeGhcVersion cradle =
 cacheDir :: String
 cacheDir = "hie-bios"
 
-{- |
-Back in the day we used to clear the cache at the start of each session,
-however, it's not really necessary as
-1. There is one cache dir for any change in options.
-2. Interface files are resistent to bad option changes anyway.
-
-> clearInterfaceCache :: FilePath -> IO ()
-> clearInterfaceCache fp = do
->   cd <- getCacheDir fp
->   res <- doesPathExist cd
->   when res (removeDirectoryRecursive cd)
--}
-
--- | Prepends the cache directory used by the library to the supplied file path.
--- It tries to use the path under the environment variable `$HIE_BIOS_CACHE_DIR`
--- and falls back to the standard `$XDG_CACHE_HOME/hie-bios` if the former is not set
-getCacheDir :: FilePath -> IO CacheDir
-getCacheDir fp = do
-  mbEnvCacheDirectory <- lookupEnv "HIE_BIOS_CACHE_DIR"
-  cacheBaseDir <- maybe (getXdgDirectory XdgCache cacheDir) return
-                         mbEnvCacheDirectory
-  return (CacheDir (cacheBaseDir </> fp))
-
-resolveCacheRootDir :: Maybe CacheRootDir -> IO CacheRootDir
-resolveCacheRootDir mCacheRoot =
-  CacheRootDir . unCacheDir <$> resolveCacheDirIn "" mCacheRoot
-
 -- | Resolve a cache directory root, appending @suffix@ and making it absolute.
--- An explicit path is used as given. 'Nothing' falls back to 'getCacheDir'.
+--
+-- The cache root is determined as follows:
+--
+-- 1. Check @HIE_BIOS_CACHE_DIR@ environment variable
+-- 2. Check 'Maybe CacheRootDir' and use it if given
+-- 3. Use @$XDG_CACHE_HOME/hie-bios@ as the cache location.
+resolveCacheRootDir :: Maybe CacheRootDir -> IO CacheRootDir
+resolveCacheRootDir mCacheRoot = do
+  mbEnvCacheDirectory <- lookupEnv "HIE_BIOS_CACHE_DIR"
+  cacheBaseDir <-
+   case mbEnvCacheDirectory of
+    Just root -> pure root
+    Nothing -> case mCacheRoot of
+      Just (CacheRootDir root) -> pure root
+      Nothing -> getXdgDirectory XdgCache cacheDir
+
+  pure (CacheRootDir cacheBaseDir)
+
+-- | Like 'resolveCacheRootDir' but appends the given 'FilePath' to the 'CacheDir'.
 resolveCacheDirIn :: FilePath -> Maybe CacheRootDir -> IO CacheDir
 resolveCacheDirIn suffix mCacheRoot = do
-  resolved <- case mCacheRoot of
-    Nothing -> fmap unCacheDir (getCacheDir suffix)
-    Just cacheRoot -> pure ((</> suffix) (unCacheRootDir cacheRoot))
-  fmap CacheDir (makeAbsolute resolved)
+  CacheRootDir baseDir <- resolveCacheRootDir mCacheRoot
+  pure $ CacheDir (baseDir </> suffix)
 
 ----------------------------------------------------------------
 
