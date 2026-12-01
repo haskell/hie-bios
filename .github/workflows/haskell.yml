@@ -74,6 +74,14 @@ jobs:
         key: ${{ runner.os }}-${{ matrix.cabal }}-${{ matrix.ghc }}-${{ hashFiles('**/*.cabal', '**/cabal.project', '**/cabal.project.freeze') }}
         restore-keys: ${{ runner.os }}-${{ matrix.ghc }}-
 
+    - name: Use short temp dir on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path D:\t | Out-Null
+        "TMP=D:\t"  | Out-File -FilePath $env:GITHUB_ENV -Append
+        "TEMP=D:\t" | Out-File -FilePath $env:GITHUB_ENV -Append
+
     - run: cabal update
     - name: Build
       run: cabal build

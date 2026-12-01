@@ -172,7 +172,7 @@ runTestEnv' config localDir act = do
           , testLoadMode = testLoadModeConfig config
           }
   localDirAbs <- makeAbsolute $ testProjectRoots config </> localDir
-  withTempCacheRoot $ \ cacheRootDir -> do
+  withTempCacheRoot keepTempDirs $ \ cacheRootDir -> do
     wrapper localDirAbs $ \root -> flip evalStateT (mkEnv root cacheRootDir)  $ do
       step $ "Run test in: " <> root
       step $ "Cache dir:   " <> unCacheRootDir cacheRootDir
@@ -522,19 +522,22 @@ withTempCopy keep srcDir f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> d
       | otherwise = ignoringIOErrors $ removeDirectoryRecursive dir
     ignoringIOErrors ioe = ioe `C.catch` (\e -> const (return ()) (e :: IOError))
 
-withTempCacheRoot :: (CacheRootDir -> IO a) -> IO a
-withTempCacheRoot f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> do
+withTempCacheRoot :: Bool -> (CacheRootDir -> IO a) -> IO a
+withTempCacheRoot keep f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> do
   C.bracket
     (do
       let
         hieBiosMainTestDir = mainTmpDir </> hIE_BIOS_TEMP_DIR_ROOT
       createDirectoryIfMissing True hieBiosMainTestDir
-      pure $ CacheRootDir hieBiosMainTestDir
+      CacheRootDir <$> createTempDirectory hieBiosMainTestDir "cache"
     )
     cleanup
     f
   where
-    cleanup _ = pure ()
+    cleanup (CacheRootDir dir)
+      | keep = return ()
+      | otherwise = ignoringIOErrors $ removeDirectoryRecursive dir
+    ignoringIOErrors ioe = ioe `C.catch` (\e -> const (return ()) (e :: IOError))
 
 hIE_BIOS_TEMP_DIR_ROOT :: String
 hIE_BIOS_TEMP_DIR_ROOT = "hie-bios"
