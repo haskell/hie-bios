@@ -4,6 +4,14 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Utils (
+  -- * Tasty ingredients
+  IgnoreToolDeps(..),
+  VerboseLogging(..),
+  KeepTempFiles(..),
+  ignoreToolTests,
+  verboseLogging,
+  keepTempFiles,
+
   -- * Test Environment
   TestM,
   TestEnv,
@@ -75,11 +83,16 @@ module Utils (
   findCradleForModuleM,
 ) where
 
+import Colog.Core
 import qualified Colog.Core as L
+import qualified Control.Exception as C
 import Control.Monad
 import Control.Monad.IO.Class
 import Control.Monad.Trans.State
+import Data.Function ((&))
 import Data.List
+import Data.Proxy
+import qualified Data.Text as Text
 import Data.Void
 import qualified GHC as G
 import HIE.Bios.Cradle
@@ -93,14 +106,12 @@ import HIE.Bios.Ghc.Load
 import HIE.Bios.Types as HIE
 import Prettyprinter
 import System.Directory
+import System.Environment (lookupEnv)
 import System.FilePath
 import System.IO.Temp
 import Test.Tasty.HUnit
-import Colog.Core
-import qualified Data.Text as Text
-import Data.Function ((&))
-import qualified Control.Exception as C
-import System.Environment (lookupEnv)
+import qualified Test.Tasty.Ingredients as Tasty
+import qualified Test.Tasty.Options as Tasty
 
 -- ---------------------------------------------------------------------------
 -- Test configuration and information
@@ -111,9 +122,10 @@ type TestM a = StateT (TestEnv Void) IO a
 data TestConfig = TestConfig
   { useTemporaryDirectory :: Bool
   , testProjectRoots :: FilePath
-  , testVerbose :: Bool
+  , testVerbose :: VerboseLogging
   , testStepFunction :: String -> IO ()
   , testLoadModeConfig :: LoadMode
+  , testKeepTempFiles :: KeepTempFiles
   }
 
 data TestEnv ext = TestEnv
@@ -132,9 +144,10 @@ defConfig =
   TestConfig
     { useTemporaryDirectory = True
     , testProjectRoots = "./tests/projects"
-    , testVerbose = False
+    , testVerbose = VerboseLogging False
     , testStepFunction = unLogAction logStringStderr
     , testLoadModeConfig = LoadFile
+    , testKeepTempFiles = KeepTempFiles False
     }
 
 runTestEnv :: FilePath -> TestM a -> TestConfig -> IO a
@@ -149,7 +162,7 @@ runTestEnvLocal fp act testConf = runTestEnv' testConf{useTemporaryDirectory = F
 runTestEnv' :: TestConfig -> FilePath -> TestM a -> IO a
 runTestEnv' config localDir act = do
   mkeep <- lookupEnv "KEEP_TEMP_DIRS"
-  let keepTempDirs = mkeep == Just "true"
+  let keepTempDirs = mkeep == Just "true" || getKeepTempFiles (testKeepTempFiles config)
   -- We need to copy over the directory to somewhere outside the source tree
   -- when we test, since the cabal.project/stack.yaml/hie.yaml file in the root
   -- of this repository interferes with the test cradles!
@@ -180,7 +193,7 @@ runTestEnv' config localDir act = do
   where
     init_logger = LogAction (testStepFunction config)
       & L.cmap printLog
-      & L.filterBySeverity (if testVerbose config then Debug else Error) getSeverity
+      & L.filterBySeverity (if getVerboseLogging (testVerbose config) then Debug else Error) getSeverity
     printLog (L.WithSeverity l sev) = "[" ++ show sev ++ "] " ++ show (pretty l)
 
 -- ---------------------------------------------------------------------------
@@ -561,3 +574,62 @@ copyDir src dst = do
         else copyFile srcFp dstFp
  where
   ignored = ["dist", "dist-newstyle", ".stack-work"]
+
+---------------------------------------------------------------------
+-- Tasty runners
+---------------------------------------------------------------------
+
+-- ------------------------------------------------------------------
+-- Run test-suite ignoring run-time tool dependencies.
+-- Can be used to force CI to run the whole test-suite.
+-- Makes sure that the full test-suite is being run on a properly configured
+-- environment.
+-- ------------------------------------------------------------------
+
+-- | This option, when set to 'True', specifies that we should
+-- run tests with tool dependencies regardless whether the tools are present.
+--
+-- While for local development, you want to ignore tests that require more setup
+-- (e.g., having a GHC 9.4.8 installed), on CI we want to fail if this dependency is missing.
+newtype IgnoreToolDeps = IgnoreToolDeps Bool
+  deriving (Eq, Ord)
+
+instance Tasty.IsOption IgnoreToolDeps where
+  defaultValue = IgnoreToolDeps False
+  parseValue = fmap IgnoreToolDeps . Tasty.safeReadBool
+  optionName = pure "ignore-tool-deps"
+  optionHelp = pure "Run tests whether their tool dependencies exist or not"
+  optionCLParser = Tasty.flagCLParser Nothing (IgnoreToolDeps True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+ignoreToolTests :: Tasty.Ingredient
+ignoreToolTests = Tasty.TestManager [Tasty.Option (Proxy :: Proxy IgnoreToolDeps)] $
+  \_opts _tree -> Nothing
+
+newtype VerboseLogging = VerboseLogging { getVerboseLogging :: Bool }
+
+instance Tasty.IsOption VerboseLogging where
+  defaultValue = VerboseLogging False
+  parseValue = fmap VerboseLogging . Tasty.safeReadBool
+  optionName = pure "debug"
+  optionHelp = pure "Run the tests with verbose logging"
+  optionCLParser = Tasty.flagCLParser Nothing (VerboseLogging True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+verboseLogging :: Tasty.Ingredient
+verboseLogging = Tasty.TestManager [Tasty.Option (Proxy :: Proxy VerboseLogging)] $
+  \_opts _tree -> Nothing
+
+newtype KeepTempFiles = KeepTempFiles { getKeepTempFiles :: Bool }
+
+instance Tasty.IsOption KeepTempFiles where
+  defaultValue = KeepTempFiles False
+  parseValue = fmap KeepTempFiles . Tasty.safeReadBool
+  optionName = pure "keep-temp-files"
+  optionHelp = pure "Keep temporary files after the run"
+  optionCLParser = Tasty.flagCLParser Nothing (KeepTempFiles True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+keepTempFiles :: Tasty.Ingredient
+keepTempFiles = Tasty.TestManager [Tasty.Option (Proxy :: Proxy KeepTempFiles)] $
+  \_opts _tree -> Nothing
