@@ -1,5 +1,13 @@
 # ChangeLog hie-bios
 
+## 2026-12-02 - 0.22.0
+
+* Support projects that use UTF-8 encoding in the directory ([#531](https://github.com/haskell/hie-bios/pull/531))
+  * Use posix shell for cabal wrapper scripts ([#533](https://github.com/haskell/hie-bios/pull/533))
+* Warn about unknown keys in `hie.yaml` instead of failing ([#534](https://github.com/haskell/hie-bios/pull/534))
+* Support GHC 9.14.2 ([#527](https://github.com/haskell/hie-bios/pull/527))
+* Include process exception in cradle error output ([#530](https://github.com/haskell/hie-bios/pull/530))
+
 ## 2026-07-30 - 0.21.0
 
 * Add a CI timeout on tests ([#521](https://github.com/haskell/hie-bios/pull/521)).
