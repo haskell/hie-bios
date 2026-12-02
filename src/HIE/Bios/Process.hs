@@ -1,6 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE TupleSections #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE CPP #-}
 module HIE.Bios.Process
   ( CreateProcess(..)
   -- * Run processes with extra environment variables
@@ -10,8 +11,8 @@ module HIE.Bios.Process
   , readProcessWithOutputs
   , getCleanEnvironment
   -- * File Caching
-  , cacheFile
   , cacheFileIn
+  , writeFileNoInherit
   -- * Find file utilities
   , findFileUpwards
   , findFileUpwardsPredicate
@@ -20,7 +21,7 @@ module HIE.Bios.Process
   where
 
 import Control.DeepSeq
-import Control.Exception (handleJust, try, Exception (displayException))
+import qualified Control.Exception as Exc
 import System.Exit
 import System.Directory hiding (findFile)
 import Colog.Core (LogAction (..), WithSeverity (..), Severity (..), (<&))
@@ -38,31 +39,41 @@ import qualified Data.Text as T
 import System.Environment
 import System.FileLock
 import System.FilePath
-import System.IO (hClose, hGetContents, hSetBuffering, BufferMode(LineBuffering), withFile, IOMode(..))
+import System.IO
 import System.IO.Error (isPermissionError)
 import System.IO.Temp
 
 import HIE.Bios.Types
 import Control.Monad.Extra (unlessM)
 import System.PosixCompat (setFileMode, accessModes)
-import HIE.Bios.Environment (getCacheDir)
+
+#ifndef mingw32_HOST_OS
+import System.Posix.IO (
+  OpenFileFlags (..),
+  OpenMode (..),
+  defaultFileFlags,
+  fdToHandle,
+  openFd,
+ )
+import System.PosixCompat (stdFileMode)
+#endif
 
 -- | Wrapper around 'readCreateProcess' that sets the working directory and
 -- clears the environment, suitable for invoking cabal/stack and raw ghc commands.
 readProcessWithCwd :: LogAction IO (WithSeverity Log) -> FilePath -> FilePath -> [String] -> String -> IO (CradleLoadResult String)
-readProcessWithCwd l dir cmd args stdin = runCradleResultT $ readProcessWithCwd_ l dir cmd args stdin
+readProcessWithCwd l dir cmd args stdinH = runCradleResultT $ readProcessWithCwd_ l dir cmd args stdinH
 
 readProcessWithCwd_ :: LogAction IO (WithSeverity Log) -> FilePath -> FilePath -> [String] -> String -> CradleLoadResultT IO String
-readProcessWithCwd_ l dir cmd args stdin = do
+readProcessWithCwd_ l dir cmd args stdinH = do
   cleanEnv <- liftIO getCleanEnvironment
   let createdProc' = (proc cmd args) { cwd = Just dir, env = Just cleanEnv }
-  readProcessWithCwd' l createdProc' stdin
+  readProcessWithCwd' l createdProc' stdinH
 
 -- | Wrapper around 'readCreateProcessWithExitCode', wrapping the result in
 -- a 'CradleLoadResult'. Provides better error messages than raw 'readCreateProcess'.
 readProcessWithCwd' :: LogAction IO (WithSeverity Log) -> CreateProcess -> String -> CradleLoadResultT IO String
-readProcessWithCwd' l createdProcess stdin = do
-  eResult <- liftIO $ try $ readCreateProcessWithExitCode createdProcess stdin
+readProcessWithCwd' l createdProcess stdinH = do
+  eResult <- liftIO $ Exc.try $ readCreateProcessWithExitCode createdProcess stdinH
   liftIO $ l <& LogCreateProcessRun createdProcess `WithSeverity` Debug
   let cmdString = prettyCmdSpec $ cmdspec createdProcess
   case eResult of
@@ -73,7 +84,7 @@ readProcessWithCwd' l createdProcess stdin = do
         []
     Left e -> throwCE $
       CradleError [] (Left e)
-        (["Couldn't execute " <> cmdString] <> [displayException e] <> prettyProcessEnv createdProcess)
+        (["Couldn't execute " <> cmdString] <> [Exc.displayException e] <> prettyProcessEnv createdProcess)
         []
 
 
@@ -144,7 +155,7 @@ readProcessWithOutputs outputNames l workDir cp = flip runContT return $ do
 
 -- | Create and cache a file in hie-bios's cache directory.
 --
--- @'cacheFile' fpName srcHash populate@. 'fpName' is the pattern name of the
+-- @'cacheFileIn' cacheDir fpName srcHash populate@. 'fpName' is the pattern name of the
 -- cached file you want to create. 'srcHash' is the hash that is appended to
 -- the file pattern and is expected to change whenever you want to invalidate
 -- the cache.
@@ -155,13 +166,6 @@ readProcessWithOutputs outputNames l workDir cp = flip runContT return $ do
 -- If the file does not exist yet, 'populate' is invoked with cached file
 -- location and it is expected that the caller persists the given filepath in
 -- the File System.
-cacheFile :: FilePath -> String -> (FilePath -> IO ()) -> IO FilePath
-cacheFile fpName srcHash populate = do
-  cacheDir <- getCacheDir ""
-  cacheFileIn cacheDir fpName srcHash populate
-
--- | 'cacheFile' with the cache directory given explicitly instead of resolved
--- from the environment.
 cacheFileIn :: CacheDir -> FilePath -> String -> (FilePath -> IO ()) -> IO FilePath
 cacheFileIn (CacheDir cacheDir) fpName srcHash populate = do
   createDirectoryIfMissing True cacheDir
@@ -177,6 +181,31 @@ cacheFileIn (CacheDir cacheDir) fpName srcHash populate = do
         renamePath tmpFile newFpName
   pure newFpName
 
+-- | Write a file with the given contents, opening the file handle with @closexec = True@.
+--
+-- This avoids a nasty race where the fd is inherited by multiple parallel tests and then one
+-- test tries to exec that fd, which fails because the fd might be inherited by other long running
+-- processes.
+--
+-- We make sure that the fd is closed when it is being exec'd, which fixes the race in our test.
+-- In HLS, hie-bios is always only called single threaded, so this should have no effect, and is purely
+-- for our tests.
+writeFileNoInherit :: FilePath -> String -> IO ()
+writeFileNoInherit fp contents =
+#ifdef mingw32_HOST_OS
+  writeFile fp contents
+#else
+  Exc.bracket open hClose (\h -> hPutStr h contents)
+  where
+    open = do
+      fd <- openFd fp WriteOnly defaultFileFlags
+        { creat   = Just stdFileMode
+        , trunc   = True
+        , cloexec = True
+        }
+      fdToHandle fd
+#endif
+
 ------------------------------------------------------------------------------
 -- Utilities
 
@@ -186,7 +215,7 @@ findFileUpwards :: FilePath -> FilePath -> MaybeT IO FilePath
 findFileUpwards filename dir = do
   cnts <-
     liftIO
-    $ handleJust
+    $ Exc.handleJust
         -- Catch permission errors
         (\(e :: IOError) -> if isPermissionError e then Just False else Nothing)
         pure
@@ -206,7 +235,7 @@ findFileUpwardsPredicate :: (FilePath -> Bool) -> FilePath -> MaybeT IO FilePath
 findFileUpwardsPredicate p dir = do
   cnts <-
     liftIO
-    $ handleJust
+    $ Exc.handleJust
         -- Catch permission errors
         (\(e :: IOError) -> if isPermissionError e then Just [] else Nothing)
         pure

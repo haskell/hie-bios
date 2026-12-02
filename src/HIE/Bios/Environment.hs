@@ -1,35 +1,45 @@
 {-# LANGUAGE RecordWildCards, CPP #-}
 {-# LANGUAGE TupleSections #-}
-module HIE.Bios.Environment (initSession, initSession', getRuntimeGhcLibDir, getRuntimeGhcVersion, makeDynFlagsAbsolute, makeTargetsAbsolute, getCacheDir, resolveCacheDir, addCmdOpts, extractUnits) where
+module HIE.Bios.Environment (
+  initSession,
+  initSession',
+  getRuntimeGhcLibDir,
+  getRuntimeGhcVersion,
+  makeDynFlagsAbsolute,
+  makeTargetsAbsolute,
+  resolveCacheRootDir,
+  resolveCacheDirIn,
+  addCmdOpts,
+  extractUnits,
+) where
 
 import GHC (GhcMonad)
 import qualified GHC as G
+import GHC.Driver.Env (HscEnv (hsc_unit_env))
+import qualified GHC.Driver.Monad as G
+
+import qualified GHC.Plugins as G
+import qualified GHC.Unit.Env as G
+import qualified HIE.Bios.Ghc.Gap as Gap
+import HIE.Bios.Types
 
 import Control.Applicative
 import Control.Monad (void)
 import Control.Monad.IO.Class
-
-import System.Directory
-import System.FilePath
-import System.Environment (lookupEnv)
-
 import qualified Crypto.Hash.SHA1 as H
-import qualified Data.ByteString.Char8 as B
 import Data.ByteString.Base16
-import Data.List
 import Data.Char (isSpace)
-import Text.ParserCombinators.ReadP hiding (optional)
-
-import HIE.Bios.Types
-import qualified HIE.Bios.Ghc.Gap as Gap
-import qualified System.OsPath as OsPath
-import qualified GHC.Plugins as G
-import qualified Data.List.NonEmpty as NE
-import qualified GHC.Driver.Monad as G
 import Data.IORef (newIORef, readIORef)
-import qualified GHC.Unit.Env as G
-import GHC.Driver.Env (HscEnv(hsc_unit_env))
+import Data.List
+import qualified Data.List.NonEmpty as NE
 import Data.Maybe (fromMaybe)
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Text.Encoding
+import System.Directory
+import System.Environment (lookupEnv)
+import System.FilePath
+import qualified System.OsPath as OsPath
+import Text.ParserCombinators.ReadP hiding (optional)
 
 -- | Start a GHC session and set some sensible options for tooling to use.
 -- Creates a folder in the cache directory to cache interface files to make
@@ -42,15 +52,15 @@ initSession = initSession' Nothing
 -- | 'initSession' with caches placed under the given root instead of resolved
 -- from the environment.
 initSession' :: (GhcMonad m)
-    => Maybe CacheDir
+    => Maybe CacheRootDir
     -> ComponentOptions
     -> m [G.Target]
 initSession' mCacheRoot ComponentOptions {..} = do
     -- Create a unique folder per set of different GHC options, assuming that each different set of
     -- GHC options will create incompatible interface files.
-    let opts_hash = B.unpack $ encode $ H.finalize $ H.updates H.init $ map B.pack componentOptions
+    let opts_hash = Text.unpack $ Text.Encoding.decodeUtf8 $ encode $ H.finalize $ H.updates H.init $ map (Text.Encoding.encodeUtf8 . Text.pack) componentOptions
 
-    cache_dir <- liftIO $ resolveCacheDir opts_hash mCacheRoot
+    cache_dir <- liftIO $ resolveCacheDirIn opts_hash mCacheRoot
 
     -- Plan:
     -- - Extract `-unit @resp_file` options if present
@@ -150,37 +160,30 @@ getRuntimeGhcVersion cradle =
 cacheDir :: String
 cacheDir = "hie-bios"
 
-{- |
-Back in the day we used to clear the cache at the start of each session,
-however, it's not really necessary as
-1. There is one cache dir for any change in options.
-2. Interface files are resistent to bad option changes anyway.
-
-> clearInterfaceCache :: FilePath -> IO ()
-> clearInterfaceCache fp = do
->   cd <- getCacheDir fp
->   res <- doesPathExist cd
->   when res (removeDirectoryRecursive cd)
--}
-
--- | Prepends the cache directory used by the library to the supplied file path.
--- It tries to use the path under the environment variable `$HIE_BIOS_CACHE_DIR`
--- and falls back to the standard `$XDG_CACHE_HOME/hie-bios` if the former is not set
-getCacheDir :: FilePath -> IO CacheDir
-getCacheDir fp = do
-  mbEnvCacheDirectory <- lookupEnv "HIE_BIOS_CACHE_DIR"
-  cacheBaseDir <- maybe (getXdgDirectory XdgCache cacheDir) return
-                         mbEnvCacheDirectory
-  return (CacheDir (cacheBaseDir </> fp))
-
 -- | Resolve a cache directory root, appending @suffix@ and making it absolute.
--- An explicit path is used as given. 'Nothing' falls back to 'getCacheDir'.
-resolveCacheDir :: FilePath -> Maybe CacheDir -> IO CacheDir
-resolveCacheDir suffix mCacheRoot = do
-  resolved <- case mCacheRoot of
-    Nothing -> fmap unCacheDir (getCacheDir suffix)
-    Just cacheRoot -> pure ((</> suffix) (unCacheDir cacheRoot))
-  fmap CacheDir (makeAbsolute resolved)
+--
+-- The cache root is determined as follows:
+--
+-- 1. Check @HIE_BIOS_CACHE_DIR@ environment variable
+-- 2. Check 'Maybe CacheRootDir' and use it if given
+-- 3. Use @$XDG_CACHE_HOME/hie-bios@ as the cache location.
+resolveCacheRootDir :: Maybe CacheRootDir -> IO CacheRootDir
+resolveCacheRootDir mCacheRoot = do
+  mbEnvCacheDirectory <- lookupEnv "HIE_BIOS_CACHE_DIR"
+  cacheBaseDir <-
+   case mbEnvCacheDirectory of
+    Just root -> pure root
+    Nothing -> case mCacheRoot of
+      Just (CacheRootDir root) -> pure root
+      Nothing -> getXdgDirectory XdgCache cacheDir
+
+  pure (CacheRootDir cacheBaseDir)
+
+-- | Like 'resolveCacheRootDir' but appends the given 'FilePath' to the 'CacheDir'.
+resolveCacheDirIn :: FilePath -> Maybe CacheRootDir -> IO CacheDir
+resolveCacheDirIn suffix mCacheRoot = do
+  CacheRootDir baseDir <- resolveCacheRootDir mCacheRoot
+  pure $ CacheDir (baseDir </> suffix)
 
 ----------------------------------------------------------------
 

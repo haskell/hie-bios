@@ -19,32 +19,28 @@ import Data.Bifunctor
 import Data.Foldable (for_)
 import Data.List (isInfixOf, isPrefixOf, sort, tails)
 import Data.Maybe (isJust)
-import Data.Typeable
 import Data.Version
 import HIE.Bios
 import HIE.Bios.Cradle
 import HIE.Bios.Cradle.Cabal (cabalBuildDir)
 import HIE.Bios.Cradle.Utils (expandGhcOptionResponseFile)
-import HIE.Bios.Environment (extractUnits, resolveCacheDir)
+import HIE.Bios.Environment (extractUnits)
 import qualified HIE.Bios.Ghc.Gap as Gap
 import HIE.Bios.Process (cacheFileIn)
-import HIE.Bios.Types (CacheDir (..), LoadMode (..), TargetWithContext (..))
+import HIE.Bios.Types (CacheDir (..), CacheRootDir (..), LoadMode (..), TargetWithContext (..))
 import System.Directory
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath (makeRelative, (</>))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
-import System.IO.Error (doesNotExistErrorType, ioeGetErrorType)
+import System.IO.Error (ioeGetErrorType)
 import System.IO.Temp
 import System.Info.Extra (isWindows)
 import System.Process
 import Test.Tasty
 import Test.Tasty.ExpectedFailure
 import Test.Tasty.HUnit
-import qualified Test.Tasty.Ingredients as Tasty
-import qualified Test.Tasty.Options as Tasty
 import qualified Test.Tasty.Runners as Tasty
 import Text.ParserCombinators.ReadP (readP_to_S)
-import Debug.Trace (traceShowId)
 
 argDynamic :: [String]
 argDynamic = ["-dynamic" | Gap.hostIsDynamic]
@@ -85,7 +81,7 @@ main = do
   -- race to initialise it and can fail with "package.db already exists".
   when (toolExists cabalDep && toolExists extraGhcDep) warmupExtraGhcStore
 
-  defaultMainWithIngredients (ignoreToolTests:verboseLogging:defaultIngredients) $
+  defaultMainWithIngredients (ignoreToolTests:verboseLogging:keepTempFiles:defaultIngredients) $
     -- Run tests sequentially on Windows, to avoid issues with locking of the
     -- package database, e.g. errors of the form:
     --   package.db/package.cache.lock: openBinaryFile: resource busy (file is locked)
@@ -245,12 +241,17 @@ cabalTestCases cabalDep extraGhcDep =
           return ()
   , biosTestCaseAll "simple-cabal" $ runTestEnv "./simple-cabal" $ do
       testDirectoryM isCabalCradle $ single "B.hs"
+  , ignoreOnWindows $ expectBrokenBeforeCabal320 cabalDep $
+      testGroup "simple-cabal with UTF-8 文档"
+        $ biosTestsForAllModes [LoadUnitsInferred, LoadUnitsFromCradle] $
+            runTestEnv "./cabal-with-utf-8-文档" $ do
+              testDirectoryM isCabalCradle $ single "src/B.hs"
   , biosTestCaseMulti "build-dir" $ runTestEnv "./simple-cabal" $ do
       initCradle "B.hs"
       assertCradle isCabalCradle
       root <- askRoot
-      buildDir <- liftIO $ do
-        cacheDir <- resolveCacheDir "" Nothing
+      cacheDir <- askCacheRootDir
+      CacheDir buildDir <- liftIO $ do
         cabalBuildDir cacheDir root
       -- use --multi-repl, as that was the codepath with the bug
       loadFileGhc $ TargetWithContext "B.hs" []
@@ -263,7 +264,7 @@ cabalTestCases cabalDep extraGhcDep =
         assertBool "build dir does not exist" buildDirExists
   , biosTestCase "custom cache dir" $ runTestEnv "./simple-cabal" $
       withSystemTempDirectory "hie-bios-custom-cache-dir" $ \cacheRoot -> do
-        initCradleWithConfig defaultCradleRunConfig { cradleCacheDir = Just (CacheDir cacheRoot) } "B.hs"
+        initCradleWithConfig defaultCradleRunConfig { cradleCacheRootDir = Just (CacheRootDir cacheRoot) } "B.hs"
         assertCradle isCabalCradle
         loadComponentOptions $ TargetWithContext "B.hs" []
         _ <- assertLoadSuccess
@@ -608,13 +609,22 @@ shouldMatchList xs ys = sort xs @?= sort ys
 infix 1 `shouldMatchList`
 
 biosTestCase :: TestName -> (TestConfig -> Assertion) -> TestTree
-biosTestCase name assertion = askOption @VerboseLogging (\case
-  VerboseLogging verbose ->
-      testCaseSteps name (\ stepF -> testWrapper verbose stepF)
-  )
-  where
-    testWrapper verbose stepF =
-      assertion defConfig{testVerbose=verbose,testStepFunction=stepF}
+biosTestCase name assertion =
+  askOption @VerboseLogging
+    ( \verbose ->
+        askOption @KeepTempFiles
+          ( \keep ->
+              testCaseSteps name (\stepF -> testWrapper verbose keep stepF)
+          )
+    )
+ where
+  testWrapper verbose keep stepF =
+    assertion
+      defConfig
+        { testVerbose = verbose
+        , testStepFunction = stepF
+        , testKeepTempFiles = keep
+        }
 
 biosTestCaseMulti :: TestName -> (TestConfig -> Assertion) -> TestTree
 biosTestCaseMulti name act = testGroup name $ biosTestsForAllModes [LoadFileWithContext .. ] act
@@ -717,44 +727,6 @@ testGroupWithDependency td tc = askOption @IgnoreToolDeps (\case
         tg
 
 -- ------------------------------------------------------------------
--- Run test-suite ignoring run-time tool dependencies.
--- Can be used to force CI to run the whole test-suite.
--- Makes sure that the full test-suite is being run on a properly configured
--- environment.
--- ------------------------------------------------------------------
-
--- | This option, when set to 'True', specifies that we should run in the
--- «list tests» mode
-newtype IgnoreToolDeps = IgnoreToolDeps Bool
-  deriving (Eq, Ord)
-
-instance Tasty.IsOption IgnoreToolDeps where
-  defaultValue = IgnoreToolDeps False
-  parseValue = fmap IgnoreToolDeps . Tasty.safeReadBool
-  optionName = pure "ignore-tool-deps"
-  optionHelp = pure "Run tests whether their tool dependencies exist or not"
-  optionCLParser = Tasty.flagCLParser Nothing (IgnoreToolDeps True)
-
--- | The ingredient that provides the "ignore missing run-time dependencies" functionality
-ignoreToolTests :: Tasty.Ingredient
-ignoreToolTests = Tasty.TestManager [Tasty.Option (Proxy :: Proxy IgnoreToolDeps)] $
-  \_opts _tree -> Nothing
-
-newtype VerboseLogging = VerboseLogging Bool
-
-instance Tasty.IsOption VerboseLogging where
-  defaultValue = VerboseLogging False
-  parseValue = fmap VerboseLogging . Tasty.safeReadBool
-  optionName = pure "debug"
-  optionHelp = pure "Run the tests with verbose logging"
-  optionCLParser = Tasty.flagCLParser Nothing (VerboseLogging True)
-
--- | The ingredient that provides the "ignore missing run-time dependencies" functionality
-verboseLogging :: Tasty.Ingredient
-verboseLogging = Tasty.TestManager [Tasty.Option (Proxy :: Proxy VerboseLogging)] $
-  \_opts _tree -> Nothing
-
--- ------------------------------------------------------------------
 -- Ignore test group if not supported by any stackage snapshot
 -- ------------------------------------------------------------------
 
@@ -765,14 +737,28 @@ ignoreOnUnsupportedGhc tt =
 #endif
   tt
 
+ignoreOnWindows :: TestTree -> TestTree
+ignoreOnWindows tt =
+  if isWindows
+    then ignoreTestBecause "Not supported on windows" tt
+    else tt
+
 expectBrokenOnCabal318 :: ToolDependency -> TestTree -> TestTree
 expectBrokenOnCabal318 td tt =
-  if traceShowId (traceShowId (toolVersion td) >= Just (makeVersion [3,17,0,0]))
+  if Just (makeVersion [3,17,0,0]) <= toolVersion td
     then expectFailBecause
-            ("cabal 3.18 passes all options using response files. \
-            If old lib:Cabal versions are used, we can't pass '--keep-temp-files' because the configure step rejects it. \
-            Thus, the response files are deleted before we can parse them. Falling back to the ghc shim wrapper doesn't work either \
-            since all arguments are passed via response files and we can't see the first argument to be '--interactive' and the wrapper fails.\
+            ("cabal 3.18 passes all options using response files.\n\
+            If old lib:Cabal versions are used, we can't pass '--keep-temp-files' because the configure step rejects it.\n\
+            Thus, the response files are deleted before we can parse them. Falling back to the ghc shim wrapper doesn't work either\n\
+            since all arguments are passed via response files and we can't see the first argument to be '--interactive' and the wrapper fails.\n\
             "
+            ) tt
+    else tt
+
+expectBrokenBeforeCabal320 :: ToolDependency -> TestTree -> TestTree
+expectBrokenBeforeCabal320 td tt =
+  if toolVersion td < Just (makeVersion [3,19,0,0])
+    then expectFailBecause
+            ("cabal <3.19 (before https://github.com/haskell/cabal/pull/12574) doesn't encode the arguments using UTF-8."
             ) tt
     else tt

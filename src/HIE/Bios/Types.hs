@@ -225,20 +225,26 @@ data LoadMode
   | LoadUnitsFromCradle
   deriving (Eq,Ord,Enum,Bounded,Show)
 
+-- | Root directory of the hie-bios cache hierarchy.
+newtype CacheRootDir = CacheRootDir { unCacheRootDir :: FilePath }
+ deriving (Show, Eq)
+ deriving newtype (IsString)
+
+-- | A cache directory for a specific tool output, e.g. cabal.
 newtype CacheDir = CacheDir { unCacheDir :: FilePath }
  deriving (Show, Eq)
  deriving newtype (IsString)
 
 -- | Configuration for constructing and running a 'Cradle'.
 data CradleRunConfig = CradleRunConfig
-  { cradleCacheDir :: Maybe CacheDir
+  { cradleCacheRootDir :: Maybe CacheRootDir
   -- ^ Root directory for cache artefacts produced while running the cradle.
-  -- 'Nothing' falls back to @$HIE_BIOS_CACHE_DIR@, or the XDG cache
+  -- 'Nothing' falls back to @$HIE_BIOS_CACHE_DIR/hie-bios@, or the XDG cache
   -- directory if that is unset. See 'resolveCacheDir'.
   } deriving (Show, Eq)
 
 defaultCradleRunConfig :: CradleRunConfig
-defaultCradleRunConfig = CradleRunConfig { cradleCacheDir = Nothing }
+defaultCradleRunConfig = CradleRunConfig { cradleCacheRootDir = Nothing }
 
 data CradleAction a = CradleAction {
                         actionName    :: ActionName a

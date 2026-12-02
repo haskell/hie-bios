@@ -4,6 +4,14 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Utils (
+  -- * Tasty ingredients
+  IgnoreToolDeps(..),
+  VerboseLogging(..),
+  KeepTempFiles(..),
+  ignoreToolTests,
+  verboseLogging,
+  keepTempFiles,
+
   -- * Test Environment
   TestM,
   TestEnv,
@@ -36,6 +44,7 @@ module Utils (
   askLibDirResult,
   askGhcVersion,
   askGhcVersionResult,
+  askCacheRootDir,
 
   -- * Test setup helpers
   step,
@@ -74,11 +83,16 @@ module Utils (
   findCradleForModuleM,
 ) where
 
+import Colog.Core
 import qualified Colog.Core as L
+import qualified Control.Exception as C
 import Control.Monad
 import Control.Monad.IO.Class
 import Control.Monad.Trans.State
+import Data.Function ((&))
 import Data.List
+import Data.Proxy
+import qualified Data.Text as Text
 import Data.Void
 import qualified GHC as G
 import HIE.Bios.Cradle
@@ -92,14 +106,12 @@ import HIE.Bios.Ghc.Load
 import HIE.Bios.Types as HIE
 import Prettyprinter
 import System.Directory
+import System.Environment (lookupEnv)
 import System.FilePath
 import System.IO.Temp
 import Test.Tasty.HUnit
-import Colog.Core
-import qualified Data.Text as Text
-import Data.Function ((&))
-import qualified Control.Exception as C
-import System.Environment (lookupEnv)
+import qualified Test.Tasty.Ingredients as Tasty
+import qualified Test.Tasty.Options as Tasty
 
 -- ---------------------------------------------------------------------------
 -- Test configuration and information
@@ -110,9 +122,10 @@ type TestM a = StateT (TestEnv Void) IO a
 data TestConfig = TestConfig
   { useTemporaryDirectory :: Bool
   , testProjectRoots :: FilePath
-  , testVerbose :: Bool
+  , testVerbose :: VerboseLogging
   , testStepFunction :: String -> IO ()
   , testLoadModeConfig :: LoadMode
+  , testKeepTempFiles :: KeepTempFiles
   }
 
 data TestEnv ext = TestEnv
@@ -121,6 +134,7 @@ data TestEnv ext = TestEnv
   , testLibDirResult :: Maybe (CradleLoadResult FilePath)
   , testGhcVersionResult :: Maybe (CradleLoadResult String)
   , testRootDir :: FilePath
+  , testCacheRootDir :: CacheRootDir
   , testLogger :: L.LogAction IO (L.WithSeverity HIE.Log)
   , testLoadMode :: LoadMode
   }
@@ -130,9 +144,10 @@ defConfig =
   TestConfig
     { useTemporaryDirectory = True
     , testProjectRoots = "./tests/projects"
-    , testVerbose = False
+    , testVerbose = VerboseLogging False
     , testStepFunction = unLogAction logStringStderr
     , testLoadModeConfig = LoadFile
+    , testKeepTempFiles = KeepTempFiles False
     }
 
 runTestEnv :: FilePath -> TestM a -> TestConfig -> IO a
@@ -145,34 +160,40 @@ runTestEnvLocal :: FilePath -> TestM a -> TestConfig -> IO a
 runTestEnvLocal fp act testConf = runTestEnv' testConf{useTemporaryDirectory = False} fp act
 
 runTestEnv' :: TestConfig -> FilePath -> TestM a -> IO a
-runTestEnv' config root act = do
+runTestEnv' config localDir act = do
+  mkeep <- lookupEnv "KEEP_TEMP_DIRS"
+  let keepTempDirs = mkeep == Just "true" || getKeepTempFiles (testKeepTempFiles config)
   -- We need to copy over the directory to somewhere outside the source tree
   -- when we test, since the cabal.project/stack.yaml/hie.yaml file in the root
   -- of this repository interferes with the test cradles!
   let wrapper r cont =
         if useTemporaryDirectory config
-          then do
-            mkeep <- lookupEnv "KEEP_TEMP_DIRS"
-            withTempCopy (mkeep == Just "true") r cont
-          else cont r
-      mkEnv root' =
+          then
+            withTempCopy keepTempDirs r cont
+          else
+            cont r
+
+      mkEnv root' cacheDir =
         TestEnv
           { testCradleType = Nothing
           , testLoadResult = Nothing
           , testLibDirResult = Nothing
           , testGhcVersionResult = Nothing
           , testRootDir = root'
+          , testCacheRootDir = cacheDir
           , testLogger = init_logger
           , testLoadMode = testLoadModeConfig config
           }
-  realRoot <- makeAbsolute $ testProjectRoots config </> root
-  wrapper realRoot $ \root' -> flip evalStateT (mkEnv root') $ do
-    step $ "Run test in: " <> root'
-    act
+  localDirAbs <- makeAbsolute $ testProjectRoots config </> localDir
+  withTempCacheRoot keepTempDirs $ \ cacheRootDir -> do
+    wrapper localDirAbs $ \root -> flip evalStateT (mkEnv root cacheRootDir)  $ do
+      step $ "Run test in: " <> root
+      step $ "Cache dir:   " <> unCacheRootDir cacheRootDir
+      act
   where
     init_logger = LogAction (testStepFunction config)
       & L.cmap printLog
-      & L.filterBySeverity (if testVerbose config then Debug else Error) getSeverity
+      & L.filterBySeverity (if getVerboseLogging (testVerbose config) then Debug else Error) getSeverity
     printLog (L.WithSeverity l sev) = "[" ++ show sev ++ "] " ++ show (pretty l)
 
 -- ---------------------------------------------------------------------------
@@ -269,6 +290,9 @@ askLogger = gets testLogger
 askLoadMode :: TestM LoadMode
 askLoadMode = gets testLoadMode
 
+askCacheRootDir :: TestM CacheRootDir
+askCacheRootDir = gets testCacheRootDir
+
 -- ---------------------------------------------------------------------------
 -- Test setup helpers
 -- ---------------------------------------------------------------------------
@@ -299,7 +323,14 @@ findCradleLoc fp = do
   liftIO $ findCradle a_fp
 
 initCradle :: FilePath -> TestM ()
-initCradle = initCradleWithConfig defaultCradleRunConfig
+initCradle fp = do
+  cacheLoc <- gets testCacheRootDir
+  let
+    conf =
+      CradleRunConfig
+        { cradleCacheRootDir = Just cacheLoc
+        }
+  initCradleWithConfig conf fp
 
 initCradleWithConfig :: CradleRunConfig -> FilePath -> TestM ()
 initCradleWithConfig config fp = do
@@ -317,10 +348,16 @@ initCradleWithConfig config fp = do
 
 initImplicitCradle :: FilePath -> TestM ()
 initImplicitCradle fp = do
+  cacheLoc <- gets testCacheRootDir
+  let
+    conf =
+      CradleRunConfig
+        { cradleCacheRootDir = Just cacheLoc
+        }
   a_fp <- normFile fp
   step $ "Loading implicit Cradle for: " <> fp
   logger <- askLogger
-  crd <- liftIO $ loadImplicitCradle logger a_fp
+  crd <- liftIO $ loadImplicitCradleWithConfig logger conf a_fp
   setCradle crd
 
 loadComponentOptions :: TargetWithContext -> TestM ()
@@ -364,9 +401,8 @@ loadFileGhc target = do
   step "Cradle load"
   loadComponentOptions target
   opts <- assertLoadSuccess
-  root <- askRoot
-  -- Tests run in parallel, so isolate the interface-file cache per test root.
-  let ifaceCacheRoot = CacheDir (root </> "ghc-iface-cache")
+  ifaceCacheRoot <- askCacheRootDir
+  step $ "loadFileGhc with Cache Dir: " ++ unCacheRootDir ifaceCacheRoot
   liftIO $
     G.runGhc (Just libdir) $ do
       let (ini, _) = initSessionWithMessage' (Just ifaceCacheRoot) (Just G.batchMsg) opts
@@ -485,20 +521,45 @@ findCradleForModuleM fp expected' = do
 -- ---------------------------------------------------------------------------
 
 withTempCopy :: Bool -> FilePath -> (FilePath -> IO a) -> IO a
-withTempCopy keep srcDir f = getCanonicalTemporaryDirectory >>= \targetDir -> do
+withTempCopy keep srcDir f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> do
   C.bracket
-    (liftIO (createTempDirectory targetDir template))
-    cleanup $ \newDir -> do
+    (do
+      let
+        hieBiosMainTestDir = mainTmpDir </> hIE_BIOS_TEMP_DIR_ROOT
+      createDirectoryIfMissing True hieBiosMainTestDir
+      createTempDirectory hieBiosMainTestDir template
+    )
+    cleanup $ \ newDir -> do
       exists <- doesDirectoryExist srcDir
       when exists $ do
         copyDir srcDir newDir
       f newDir
   where
-    template = "hie-bios-test"
-    cleanup dir | keep = return ()
-       | otherwise = (liftIO . ignoringIOErrors . removeDirectoryRecursive) dir
+    template = takeFileName $ dropTrailingPathSeparator srcDir
+    cleanup dir
+      | keep = return ()
+      | otherwise = ignoringIOErrors $ removeDirectoryRecursive dir
     ignoringIOErrors ioe = ioe `C.catch` (\e -> const (return ()) (e :: IOError))
 
+withTempCacheRoot :: Bool -> (CacheRootDir -> IO a) -> IO a
+withTempCacheRoot keep f = getCanonicalTemporaryDirectory >>= \mainTmpDir -> do
+  C.bracket
+    (do
+      let
+        hieBiosMainTestDir = mainTmpDir </> hIE_BIOS_TEMP_DIR_ROOT
+      createDirectoryIfMissing True hieBiosMainTestDir
+      CacheRootDir <$> createTempDirectory hieBiosMainTestDir "cache"
+    )
+    cleanup
+    f
+  where
+    cleanup (CacheRootDir dir)
+      | keep = return ()
+      | otherwise = ignoringIOErrors $ removeDirectoryRecursive dir
+    ignoringIOErrors ioe = ioe `C.catch` (\e -> const (return ()) (e :: IOError))
+
+hIE_BIOS_TEMP_DIR_ROOT :: String
+hIE_BIOS_TEMP_DIR_ROOT = "hie-bios"
 
 copyDir :: FilePath -> FilePath -> IO ()
 copyDir src dst = do
@@ -513,3 +574,62 @@ copyDir src dst = do
         else copyFile srcFp dstFp
  where
   ignored = ["dist", "dist-newstyle", ".stack-work"]
+
+---------------------------------------------------------------------
+-- Tasty runners
+---------------------------------------------------------------------
+
+-- ------------------------------------------------------------------
+-- Run test-suite ignoring run-time tool dependencies.
+-- Can be used to force CI to run the whole test-suite.
+-- Makes sure that the full test-suite is being run on a properly configured
+-- environment.
+-- ------------------------------------------------------------------
+
+-- | This option, when set to 'True', specifies that we should
+-- run tests with tool dependencies regardless whether the tools are present.
+--
+-- While for local development, you want to ignore tests that require more setup
+-- (e.g., having a GHC 9.4.8 installed), on CI we want to fail if this dependency is missing.
+newtype IgnoreToolDeps = IgnoreToolDeps Bool
+  deriving (Eq, Ord)
+
+instance Tasty.IsOption IgnoreToolDeps where
+  defaultValue = IgnoreToolDeps False
+  parseValue = fmap IgnoreToolDeps . Tasty.safeReadBool
+  optionName = pure "ignore-tool-deps"
+  optionHelp = pure "Run tests whether their tool dependencies exist or not"
+  optionCLParser = Tasty.flagCLParser Nothing (IgnoreToolDeps True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+ignoreToolTests :: Tasty.Ingredient
+ignoreToolTests = Tasty.TestManager [Tasty.Option (Proxy :: Proxy IgnoreToolDeps)] $
+  \_opts _tree -> Nothing
+
+newtype VerboseLogging = VerboseLogging { getVerboseLogging :: Bool }
+
+instance Tasty.IsOption VerboseLogging where
+  defaultValue = VerboseLogging False
+  parseValue = fmap VerboseLogging . Tasty.safeReadBool
+  optionName = pure "debug"
+  optionHelp = pure "Run the tests with verbose logging"
+  optionCLParser = Tasty.flagCLParser Nothing (VerboseLogging True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+verboseLogging :: Tasty.Ingredient
+verboseLogging = Tasty.TestManager [Tasty.Option (Proxy :: Proxy VerboseLogging)] $
+  \_opts _tree -> Nothing
+
+newtype KeepTempFiles = KeepTempFiles { getKeepTempFiles :: Bool }
+
+instance Tasty.IsOption KeepTempFiles where
+  defaultValue = KeepTempFiles False
+  parseValue = fmap KeepTempFiles . Tasty.safeReadBool
+  optionName = pure "keep-temp-files"
+  optionHelp = pure "Keep temporary files after the run"
+  optionCLParser = Tasty.flagCLParser Nothing (KeepTempFiles True)
+
+-- | The ingredient that provides the "ignore missing run-time dependencies" functionality
+keepTempFiles :: Tasty.Ingredient
+keepTempFiles = Tasty.TestManager [Tasty.Option (Proxy :: Proxy KeepTempFiles)] $
+  \_opts _tree -> Nothing
