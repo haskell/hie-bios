@@ -228,6 +228,10 @@ library
     unordered-containers >=0.2.9 && <0.3,
     yaml >=0.10.0 && <0.12,
 
+  if !os(windows)
+    build-depends:
+      unix >= 2.8 && <2.9
+
 executable hie-bios
   import: compopts, runopts
   default-language: Haskell2010

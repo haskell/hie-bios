@@ -674,7 +674,7 @@ withWrapperTool l cacheRootDir mkGhcCall wdir baseName windowsWrapper unixWrappe
                     }
         l <& LogCreateProcessRun ghcProc `WithSeverity` Debug
         readCreateProcess ghcProc "" >>= putStr
-    else writeFile wrapper_fp wrapperContents
+    else writeFileNoInherit wrapper_fp wrapperContents
 
 -- ----------------------------------------------------------------------------
 -- 'cabal.project' options
