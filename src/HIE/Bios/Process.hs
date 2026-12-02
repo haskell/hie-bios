@@ -173,12 +173,11 @@ cacheFileIn (CacheDir cacheDir) fpName srcHash populate = do
   -- Concurrent loads race to create the same cache entry, so serialize them on
   -- a lock. Populate into a temp file and rename to keep it atomic as well.
   withFileLock (newFpName <.> "lock") Exclusive $ \_ ->
-    unlessM (doesFileExist newFpName) $
-      withTempFile cacheDir (takeFileName newFpName) $ \tmpFile tmpHandle -> do
-        hClose tmpHandle
-        populate tmpFile
-        setFileMode tmpFile accessModes
-        renamePath tmpFile newFpName
+    unlessM (doesFileExist newFpName) $ do
+      let tmpFile = fpName <.> "tmp"
+      populate tmpFile
+      setFileMode tmpFile accessModes
+      renamePath tmpFile newFpName
   pure newFpName
 
 -- | Write a file with the given contents, opening the file handle with @closexec = True@.
