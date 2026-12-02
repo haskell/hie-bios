@@ -39,7 +39,6 @@ import System.Process
 import Test.Tasty
 import Test.Tasty.ExpectedFailure
 import Test.Tasty.HUnit
-import qualified Test.Tasty.Runners as Tasty
 import Text.ParserCombinators.ReadP (readP_to_S)
 
 argDynamic :: [String]
@@ -82,10 +81,6 @@ main = do
   when (toolExists cabalDep && toolExists extraGhcDep) warmupExtraGhcStore
 
   defaultMainWithIngredients (ignoreToolTests:verboseLogging:keepTempFiles:defaultIngredients) $
-    -- Run tests sequentially on Windows, to avoid issues with locking of the
-    -- package database, e.g. errors of the form:
-    --   package.db/package.cache.lock: openBinaryFile: resource busy (file is locked)
-    (if isWindows then localOption (Tasty.NumThreads 1) else id) $
     testGroup "Bios-tests"
       [ testGroup "Find cradle" findCradleTests
       , testGroup "Symlink" symbolicLinkTests
