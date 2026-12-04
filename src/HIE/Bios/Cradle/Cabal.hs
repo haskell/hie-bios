@@ -190,7 +190,7 @@ cabalAction cradles workDir mc l projectFile fp loadStyle = do
         Just (componentDir, ghc_args) -> do
           deps <- liftIO $ cabalCradleDependencies projectFile workDir componentDir
           final_args <- case loadModeUsesResponseFiles cabalArgs of
-            UsesResponseFiles -> liftIO $ expandGhcOptionResponseFile ghc_args
+            UsesResponseFiles -> liftIO $ expandGhcOptionResponseFile componentDir ghc_args
             NoResponseFiles -> pure ghc_args
           CradleLoadResultT $ pure $ CradleSuccess
             ComponentOptions

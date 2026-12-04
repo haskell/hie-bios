@@ -18,6 +18,7 @@ import HIE.Bios.Types (prettyCmdSpec)
 import Data.List
 import System.Process.Extra
 import GHC.ResponseFile (expandResponse)
+import System.FilePath ((</>))
 import HIE.Bios.Ghc.Gap (removeRTS)
 
 -- ----------------------------------------------------------------------------
@@ -73,7 +74,20 @@ removeInteractive = filter (/= "--interactive")
 removeVerbosityOpts :: [String] -> [String]
 removeVerbosityOpts = filter ((&&) <$> (/= "-v0") <*> (/= "-w"))
 
-expandGhcOptionResponseFile :: [String] -> IO [String]
-expandGhcOptionResponseFile args = do
-  expanded_args <- expandResponse args
-  pure $ removeInteractive expanded_args
+-- | Expand the response files in GHC options that are meant for a GHC running
+-- in the given directory, such as the root of a component.
+--
+-- Relative response files are resolved against that directory, not against
+-- the working directory of this process. The response files in the result,
+-- like the ones of @-unit@ arguments, which are not expanded, are made
+-- absolute in the same way, so that they can be expanded from anywhere.
+expandGhcOptionResponseFile :: FilePath -> [String] -> IO [String]
+expandGhcOptionResponseFile dir args = do
+  expanded_args <- expandResponse (map (responseFileRelativeTo dir) args)
+  pure $ map (responseFileRelativeTo dir) $ removeInteractive expanded_args
+
+-- | Make a response file argument, like @\@path@, relative to the given
+-- directory. Other arguments, and absolute paths, are left as they are.
+responseFileRelativeTo :: FilePath -> String -> String
+responseFileRelativeTo dir ('@' : path) = '@' : (dir </> path)
+responseFileRelativeTo _ arg = arg
