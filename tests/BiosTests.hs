@@ -90,6 +90,7 @@ main = do
       [ testGroup "Find cradle" findCradleTests
       , testGroup "Symlink" symbolicLinkTests
       , testGroup "Cache files" cacheFileTests
+      , testGroup "Response files" responseFileTests
       , testGroup "Loading tests"
         [ testGroup "bios" biosTestCases
         , testGroup "direct" directTestCases
@@ -97,6 +98,19 @@ main = do
         , ignoreOnUnsupportedGhc $ testGroupWithDependency stackDep stackTestCases
         ]
       ]
+
+responseFileTests :: [TestTree]
+responseFileTests =
+  [ testCase "Response files are relative to the component, not the working directory" $
+      withSystemTempDirectory "hie-bios-response-files" $ \tmp -> do
+        let componentDir = tmp </> "component"
+        createDirectoryIfMissing True componentDir
+        writeFile (componentDir </> "args.rsp") "-unit @unit.rsp\n-Wall\n"
+        -- The working directory of the test is not the component directory,
+        -- and the response file that is not expanded comes back absolute.
+        args <- expandGhcOptionResponseFile componentDir ["@args.rsp"]
+        args @?= ["-unit", '@' : (componentDir </> "unit.rsp"), "-Wall"]
+  ]
 
 -- | Load a cabal-with-ghc cradle once to create the extraGhc store. The result
 -- is ignored; only the store-creation side effect matters. See 'main'.
@@ -482,22 +496,24 @@ assertOptionsDoNotContain flag munit = do
 
 hasOption :: [Char] -> Maybe String -> TestM Bool
 hasOption flag munit = elem flag <$> do
-  options <- componentOptions <$> assertLoadSuccess
+  loaded <- assertLoadSuccess
   mode <- askLoadMode
   let
+    options = componentOptions loaded
+    root = componentRoot loaded
     common | Nothing <- munit = do
-        expandGhcOptionResponseFile options
+        expandGhcOptionResponseFile root options
       | Just unit <- munit = do
         let (units, rest) = extractUnits options
         fmap (concat . (rest:)) . forM units $ \ resp_file -> do
-          unit_flags <- expandGhcOptionResponseFile [resp_file]
+          unit_flags <- expandGhcOptionResponseFile root [resp_file]
           if and [ unit `isInfixOf` uid | ("-this-unit-id":uid:_) <- tails unit_flags
               ]
             then pure unit_flags
             else pure []
   liftIO $ case mode of
     LoadFile -> return options
-    LoadFileWithContext -> expandGhcOptionResponseFile options
+    LoadFileWithContext -> expandGhcOptionResponseFile root options
     LoadUnitsFromCradle -> common
     LoadUnitsInferred -> common
 
