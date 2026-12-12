@@ -20,17 +20,18 @@ import Data.Foldable (for_)
 import Data.List (isInfixOf, isPrefixOf, sort, tails)
 import Data.Maybe (isJust)
 import Data.Version
+import qualified GHC as G
 import HIE.Bios
 import HIE.Bios.Cradle
 import HIE.Bios.Cradle.Cabal (cabalBuildDir)
 import HIE.Bios.Cradle.Utils (expandGhcOptionResponseFile)
-import HIE.Bios.Environment (extractUnits)
+import HIE.Bios.Environment (extractUnits, makeDynFlagsAbsolute)
 import qualified HIE.Bios.Ghc.Gap as Gap
 import HIE.Bios.Process (cacheFileIn)
 import HIE.Bios.Types (CacheDir (..), CacheRootDir (..), LoadMode (..), TargetWithContext (..))
 import System.Directory
 import System.Exit (ExitCode (ExitFailure))
-import System.FilePath (makeRelative, (</>))
+import System.FilePath (addTrailingPathSeparator, makeRelative, normalise, (</>))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
 import System.IO.Error (ioeGetErrorType)
 import System.IO.Temp
@@ -90,6 +91,7 @@ main = do
       [ testGroup "Find cradle" findCradleTests
       , testGroup "Symlink" symbolicLinkTests
       , testGroup "Cache files" cacheFileTests
+      , testGroup "Environment" environmentTests
       , testGroup "Loading tests"
         [ testGroup "bios" biosTestCases
         , testGroup "direct" directTestCases
@@ -166,6 +168,36 @@ cacheFileTests =
         forM_ results $ \case
           Left err -> assertFailure $ "cacheFile threw: " <> show err
           Right contents -> assertEqual "cached file contents" payload contents
+  ]
+
+environmentTests :: [TestTree]
+environmentTests =
+  [ biosTestCase "makeDynFlagsAbsolute normalises importPaths" $ runTestEnv "./simple-direct" $ do
+      initCradle "B.hs"
+      libdir <- askOrLoadLibDir
+      root <- askRoot
+      liftIO $ G.runGhc (Just libdir) $ do
+        df0 <- G.getSessionDynFlags
+        let df1 = df0
+              { G.importPaths = [".", "./src", "src//sub", root </> "."]
+              , G.workingDirectory = Nothing
+              }
+            dfAbs = makeDynFlagsAbsolute root df1
+        liftIO $ G.importPaths dfAbs @?=
+          [ addTrailingPathSeparator (normalise root)
+          , normalise (root </> "src")
+          , normalise (root </> "src" </> "sub")
+          , addTrailingPathSeparator (normalise root)
+          ]
+        let dfWithWdir = df0
+              { G.importPaths = [".", "./sub"]
+              , G.workingDirectory = Just "./pkg"
+              }
+            dfWithWdirAbs = makeDynFlagsAbsolute root dfWithWdir
+        liftIO $ G.importPaths dfWithWdirAbs @?=
+          [ addTrailingPathSeparator (normalise (root </> "pkg"))
+          , normalise (root </> "pkg" </> "sub")
+          ]
   ]
 
 biosTestCases :: [TestTree]
