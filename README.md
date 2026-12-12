@@ -382,8 +382,7 @@ This way, we specify that we do not want to load any files in our test project d
 Alternatively you can explicitly state a `program` or shell command which should
 be used to collect the options. This is the most general approach and can be extended to handle arbitrary build systems.
 
-The path of the `program` attribute is interpreted relative to the current
-working directory if it isn't absolute. A program is passed the file to
+The path of the `program` (and `dependency-program`) attribute is interpreted relative to the directory containing `hie.yaml` if it isn't absolute. A program is passed the file to
 return options for as its first argument, and a shell command will have it
 available in the `HIE_BIOS_ARG` environment variable.
 

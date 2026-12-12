@@ -252,7 +252,7 @@ inferCradleTree fp =
 -- <|> maybeItsObelisk
 
   where
-  maybeItsBios = (\wdir -> (Bios (Program $ wdir </> ".hie-bios") Nothing Nothing, wdir)) <$> biosWorkDir fp
+  maybeItsBios = (\wdir -> (Bios (Program ".hie-bios") Nothing Nothing, wdir)) <$> biosWorkDir fp
 
   maybeItsStack = stackExecutable >> (Stack $ StackType Nothing Nothing Nothing,) <$> stackWorkDir fp
 
@@ -420,7 +420,7 @@ biosDepsAction l wdir (Just biosDepsCall) fpc loadStyle = do
   let fps = biosFilePaths fpc loadStyle
 
   (ex, sout, serr, [(_, args)]) <-
-    runContT (withCallableToProcess biosDepsCall fps) $ \biosDeps' ->
+    runContT (withCallableToProcess wdir biosDepsCall fps) $ \biosDeps' ->
       Process.readProcessWithOutputs [hie_bios_output] l wdir biosDeps'
   case ex of
     ExitFailure _ ->  error $ show (ex, sout, serr)
@@ -464,7 +464,7 @@ biosAction rc wdir bios bios_deps l fpc loadStyle = do
   let fps = biosFilePaths fpc determinedLoadMode
 
   (ex, _stdo, std, [(_, res),(_, mb_deps)]) <-
-    runContT (withCallableToProcess bios fps) $ \bios' ->
+    runContT (withCallableToProcess wdir bios fps) $ \bios' ->
       Process.readProcessWithOutputs [hie_bios_output, hie_bios_deps] l wdir bios'
 
   deps <- case mb_deps of
@@ -476,8 +476,8 @@ biosAction rc wdir bios bios_deps l fpc loadStyle = do
         -- Removes all duplicates.
   return $ makeCradleResult (ex, std, wdir, fromMaybe [] res) deps [fp]
 
-withCallableToProcess :: Callable -> [String] -> ContT a IO CreateProcess
-withCallableToProcess (Command shellCommand) files = ContT $ \action -> do
+withCallableToProcess :: FilePath -> Callable -> [String] -> ContT a IO CreateProcess
+withCallableToProcess _wdir (Command shellCommand) files = ContT $ \action -> do
   old_env <- getEnvironment
   case files of
     [] -> action $ (shell shellCommand) {env = Nothing}
@@ -489,8 +489,8 @@ withCallableToProcess (Command shellCommand) files = ContT $ \action -> do
               ] ++
               old_env
         action $ (shell shellCommand){env = updated_env}
-withCallableToProcess (Program path) files = ContT $ \action -> do
-  canon_path <- canonicalizePath path
+withCallableToProcess wdir (Program path) files = ContT $ \action -> do
+  canon_path <- canonicalizePath (wdir </> path)
   old_env <- getEnvironment
   case files of
     [] -> action $ (proc canon_path []){env = Nothing}

@@ -197,7 +197,7 @@ biosTestCases =
       testDirectoryM isBiosCradle $ single "B.hs"
   , biosTestCase "simple-bios-shell-deps" $ runTestEnv "./simple-bios-shell" $ do
       biosCradleDeps "B.hs" ["hie.yaml"]
-  ] <> concat [linuxTestCases | False] -- TODO(fendor), enable again
+  ] <> concat [linuxTestCases | not isWindows]
   where
     biosCradleDeps :: FilePath -> [FilePath] -> TestM ()
     biosCradleDeps fp deps = do
@@ -216,6 +216,55 @@ biosTestCases =
           biosCradleDeps "B.hs" ["hie-bios.sh", "hie.yaml"]
       , biosTestCase "simple-bios-deps-new" $ runTestEnv "./deps-bios-new" $ do
           biosCradleDeps "B.hs" ["hie-bios.sh", "hie.yaml"]
+      , testCase "bios program relative to hie.yaml and absolute" $
+          withSystemTempDirectory "hie-bios-prog-path" $ \tmpDir -> do
+            let scriptDir = tmpDir </> "scripts"
+                biosScript = scriptDir </> "bios.sh"
+                depsScript = scriptDir </> "deps.sh"
+                hieYaml = tmpDir </> "hie.yaml"
+                targetFile = tmpDir </> "B.hs"
+            createDirectory scriptDir
+            writeFile targetFile "module B where\n"
+            writeFile biosScript $ unlines
+              [ "#!/usr/bin/env bash"
+              , "echo \"-Wall\" >> \"$HIE_BIOS_OUTPUT\""
+              , "echo \"B\" >> \"$HIE_BIOS_OUTPUT\""
+              ]
+            writeFile depsScript $ unlines
+              [ "#!/usr/bin/env bash"
+              , "echo \"custom-dep\" >> \"$HIE_BIOS_OUTPUT\""
+              ]
+            forM_ [biosScript, depsScript] $ \fp -> do
+              perms <- getPermissions fp
+              setPermissions fp (setOwnerExecutable True perms)
+
+            writeFile hieYaml $ unlines
+              [ "cradle:"
+              , "  bios:"
+              , "    program: scripts/bios.sh"
+              , "    dependency-program: scripts/deps.sh"
+              ]
+            crdRel <- loadCradle mempty hieYaml
+            resRel <- getCompilerOptions (TargetWithContext targetFile []) LoadFile crdRel
+            case resRel of
+              CradleSuccess opts -> do
+                componentOptions opts @?= ["-Wall", "B"]
+                componentDependencies opts @?= ["custom-dep"]
+              other -> assertFailure $ "Expected CradleSuccess for relative bios program, got: " <> show other
+
+            writeFile hieYaml $ unlines
+              [ "cradle:"
+              , "  bios:"
+              , "    program: " <> show biosScript
+              , "    dependency-program: " <> show depsScript
+              ]
+            crdAbs <- loadCradle mempty hieYaml
+            resAbs <- getCompilerOptions (TargetWithContext targetFile []) LoadFile crdAbs
+            case resAbs of
+              CradleSuccess opts -> do
+                componentOptions opts @?= ["-Wall", "B"]
+                componentDependencies opts @?= ["custom-dep"]
+              other -> assertFailure $ "Expected CradleSuccess for absolute bios program, got: " <> show other
       ]
 
 cabalTestCases :: ToolDependency -> ToolDependency -> [TestTree]
