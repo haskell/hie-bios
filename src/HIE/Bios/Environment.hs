@@ -237,13 +237,13 @@ addCmdOpts cmdOpts df1 = do
   ts <- mapM (\(f, phase) -> Gap.guessTarget f (Just $ Gap.homeUnitId_ df3) phase) srcs
   return (df3, ts)
 
--- | Make filepaths in the given 'DynFlags' absolute.
+-- | Make filepaths in the given 'DynFlags' absolute and normalise 'G.importPaths'.
 -- This makes the 'DynFlags' independent of the current working directory.
 makeDynFlagsAbsolute :: FilePath -> G.DynFlags -> G.DynFlags
 makeDynFlagsAbsolute root df =
   Gap.mapOverIncludePaths makeAbs
   $ df
-    { G.importPaths = map makeAbs (G.importPaths df)
+    { G.importPaths = map (normalise . makeAbs) (G.importPaths df)
     , G.packageDBFlags =
         map (Gap.overPkgDbRef makeAbsOs) (G.packageDBFlags df)
     , G.workingDirectory = (root </>) <$> G.workingDirectory df
