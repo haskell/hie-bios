@@ -229,7 +229,8 @@ biosTestCases =
       testDirectoryM isBiosCradle $ single "B.hs"
   , biosTestCase "simple-bios-shell-deps" $ runTestEnv "./simple-bios-shell" $ do
       biosCradleDeps "B.hs" ["hie.yaml"]
-  ] <> concat [linuxTestCases | False] -- TODO(fendor), enable again
+  , ignoreOnWindows $ testGroup "linux" linuxTestCases
+  ]
   where
     biosCradleDeps :: FilePath -> [FilePath] -> TestM ()
     biosCradleDeps fp deps = do
@@ -248,6 +249,29 @@ biosTestCases =
           biosCradleDeps "B.hs" ["hie-bios.sh", "hie.yaml"]
       , biosTestCase "simple-bios-deps-new" $ runTestEnv "./deps-bios-new" $ do
           biosCradleDeps "B.hs" ["hie-bios.sh", "hie.yaml"]
+      , biosTestCase "bios program relative to hie.yaml" $ runTestEnv "./bios-rel-hie-yaml" $ do
+          initCradle "B.hs"
+          assertCradle isBiosCradle
+          loadComponentOptions $ TargetWithContext "B.hs" []
+          assertComponentOptions $ \opts -> do
+            componentOptions opts @?= ["-Wall", "B"]
+            componentDependencies opts @?= ["custom-dep"]
+      , biosTestCase "bios program absolute path" $ runTestEnv "./bios-rel-hie-yaml" $ do
+          root <- askRoot
+          let biosScript = root </> "scripts" </> "bios.sh"
+              depsScript = root </> "scripts" </> "deps.sh"
+          liftIO $ writeFile (root </> "hie.yaml") $ unlines
+            [ "cradle:"
+            , "  bios:"
+            , "    program: " <> show biosScript
+            , "    dependency-program: " <> show depsScript
+            ]
+          initCradle "B.hs"
+          assertCradle isBiosCradle
+          loadComponentOptions $ TargetWithContext "B.hs" []
+          assertComponentOptions $ \opts -> do
+            componentOptions opts @?= ["-Wall", "B"]
+            componentDependencies opts @?= ["custom-dep"]
       ]
 
 cabalTestCases :: ToolDependency -> ToolDependency -> [TestTree]

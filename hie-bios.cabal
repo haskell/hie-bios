@@ -16,6 +16,10 @@ extra-doc-files:
 
 extra-source-files:
   tests/configs/*.yaml
+  tests/projects/bios-rel-hie-yaml/B.hs
+  tests/projects/bios-rel-hie-yaml/hie.yaml
+  tests/projects/bios-rel-hie-yaml/scripts/bios.sh
+  tests/projects/bios-rel-hie-yaml/scripts/deps.sh
   tests/projects/cabal-with-custom-setup-old/a-with-custom/a-with-custom.cabal
   tests/projects/cabal-with-custom-setup-old/a-with-custom/Setup.hs
   tests/projects/cabal-with-custom-setup-old/a-with-custom/src/MyLib.hs

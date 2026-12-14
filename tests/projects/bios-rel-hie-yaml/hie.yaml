@@ -1,0 +1,4 @@
+cradle:
+  bios:
+    program: scripts/bios.sh
+    dependency-program: scripts/deps.sh
