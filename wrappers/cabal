@@ -19,6 +19,7 @@ elif [ -n "$rsp" ] && grep -qxFe "--interactive" "$rsp"; then
   # '--interactive' is not the first line: cabal puts '-package-env=-' before it.
   out "$(pwd)"
   # 'read' without '-r' removes the backslash escapes of the response file.
+  # shellcheck disable=SC2162
   while IFS= read arg; do
     out "$arg"
   done < "$rsp"
