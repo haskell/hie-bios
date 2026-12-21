@@ -41,10 +41,21 @@ extra-source-files:
   tests/projects/cabal-with-ghc/cabal.project
   tests/projects/cabal-with-ghc/hie.yaml
   tests/projects/cabal-with-ghc/src/MyLib.hs
+  tests/projects/cabal-with-load/appA/appA.cabal
+  tests/projects/cabal-with-load/appA/src/Lib.hs
+  tests/projects/cabal-with-load/appB/appB.cabal
+  tests/projects/cabal-with-load/appB/src/Lib.hs
+  tests/projects/cabal-with-load/cabal.project
+  tests/projects/cabal-with-load/hie.yaml
   tests/projects/cabal-with-project/cabal-with-project.cabal
   tests/projects/cabal-with-project/cabal.project.extra
   tests/projects/cabal-with-project/hie.yaml
   tests/projects/cabal-with-project/src/MyLib.hs
+  "tests/projects/cabal-with-utf-8-文档/cabal.project"
+  "tests/projects/cabal-with-utf-8-文档/simple-cabal.cabal"
+  "tests/projects/cabal-with-utf-8-文档/src/A.hs"
+  "tests/projects/cabal-with-utf-8-文档/src/B.hs"
+  "tests/projects/cabal-with-utf-8-文档/test/Main.hs"
   tests/projects/deps-bios-new/A.hs
   tests/projects/deps-bios-new/B.hs
   tests/projects/deps-bios-new/hie-bios.sh
@@ -89,6 +100,18 @@ extra-source-files:
   tests/projects/monorepo-cabal/B/MyLib.hs
   tests/projects/monorepo-cabal/cabal.project
   tests/projects/monorepo-cabal/hie.yaml
+  tests/projects/multi-cabal-with-load-superset/appA/appA.cabal
+  tests/projects/multi-cabal-with-load-superset/appA/src/Lib.hs
+  tests/projects/multi-cabal-with-load-superset/appB/appB.cabal
+  tests/projects/multi-cabal-with-load-superset/appB/src/Lib.hs
+  tests/projects/multi-cabal-with-load-superset/cabal.project
+  tests/projects/multi-cabal-with-load-superset/hie.yaml
+  tests/projects/multi-cabal-with-load/appA/appA.cabal
+  tests/projects/multi-cabal-with-load/appA/src/Lib.hs
+  tests/projects/multi-cabal-with-load/appB/appB.cabal
+  tests/projects/multi-cabal-with-load/appB/src/Lib.hs
+  tests/projects/multi-cabal-with-load/cabal.project
+  tests/projects/multi-cabal-with-load/hie.yaml
   tests/projects/multi-cabal-with-project/appA/appA.cabal
   tests/projects/multi-cabal-with-project/appA/src/Lib.hs
   tests/projects/multi-cabal-with-project/appB/appB.cabal
@@ -103,9 +126,16 @@ extra-source-files:
   tests/projects/multi-direct/A.hs
   tests/projects/multi-direct/B.hs
   tests/projects/multi-direct/hie.yaml
+  tests/projects/multi-stack-with-load/appA/appA.cabal
+  tests/projects/multi-stack-with-load/appA/src/LibA.hs
+  tests/projects/multi-stack-with-load/appB/appB.cabal
+  tests/projects/multi-stack-with-load/appB/src/LibB.hs
+  tests/projects/multi-stack-with-load/hie.yaml
   tests/projects/multi-stack-with-yaml/appA/appA.cabal
+  tests/projects/multi-stack-with-yaml/appA/Setup.hs
   tests/projects/multi-stack-with-yaml/appA/src/Lib.hs
   tests/projects/multi-stack-with-yaml/appB/appB.cabal
+  tests/projects/multi-stack-with-yaml/appB/Setup.hs
   tests/projects/multi-stack-with-yaml/appB/src/Lib.hs
   tests/projects/multi-stack-with-yaml/hie.yaml
   tests/projects/multi-stack/app/Main.hs
@@ -136,6 +166,7 @@ extra-source-files:
   tests/projects/simple-bios/hie-bios-deps.sh
   tests/projects/simple-bios/hie-bios.sh
   tests/projects/simple-bios/hie.yaml
+  tests/projects/simple-cabal/.ghci
   tests/projects/simple-cabal/A.hs
   tests/projects/simple-cabal/B.hs
   tests/projects/simple-cabal/cabal.project
@@ -155,6 +186,7 @@ extra-source-files:
   "tests/projects/space stack/stackproj.cabal"
   tests/projects/stack-with-yaml/app/Main.hs
   tests/projects/stack-with-yaml/hie.yaml
+  tests/projects/stack-with-yaml/Setup.hs
   tests/projects/stack-with-yaml/src/Lib.hs
   tests/projects/stack-with-yaml/stack-with-yaml.cabal
   tests/projects/symlink-test/a/A.hs
