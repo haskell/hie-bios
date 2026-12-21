@@ -291,9 +291,13 @@ addWay' w dflags0 =
        dflags1 = dflags0 { targetWays_ = Platform.addWay w (targetWays_ dflags0) }
        dflags2 = foldr setGeneralFlag' dflags1
                        (Platform.wayGeneralFlags platform w)
+#if MIN_VERSION_GLASGOW_HASKELL(10, 1, 20261106, 0)
+   in dflags2
+#else
        dflags3 = foldr unSetGeneralFlag' dflags2
                        (Platform.wayUnsetGeneralFlags platform w)
    in dflags3
+#endif
 
 parseDynamicFlags :: MonadIO m
     => Logger
