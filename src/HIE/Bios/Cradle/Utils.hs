@@ -75,5 +75,12 @@ removeVerbosityOpts = filter ((&&) <$> (/= "-v0") <*> (/= "-w"))
 
 expandGhcOptionResponseFile :: [String] -> IO [String]
 expandGhcOptionResponseFile args = do
-  expanded_args <- expandResponse args
+  expanded_args <- go args
   pure $ removeInteractive expanded_args
+  where
+    -- Keep '-unit @file' as it is. 'initSession' needs the file name.
+    -- The arguments can contain it already, if the wrapper read cabal's
+    -- response file.
+    go ("-unit" : unit : rest) = (["-unit", unit] <>) <$> go rest
+    go (arg : rest) = (<>) <$> expandResponse [arg] <*> go rest
+    go [] = pure []

@@ -4,11 +4,25 @@ out(){
   printf "%s\n" "$1" >> "$HIE_BIOS_OUTPUT"
 }
 
+# Since cabal 3.18, cabal passes the GHCi arguments in a response file (@path).
+rsp=""
+case "$1" in
+  @*) rsp="${1#@}" ;;
+esac
+
 if [ "$1" = "--interactive" ]; then
   out "$(pwd)"
   for arg in "$@"; do
     out "$arg"
   done
+elif [ -n "$rsp" ] && grep -qxFe "--interactive" "$rsp"; then
+  # '--interactive' is not the first line: cabal puts '-package-env=-' before it.
+  out "$(pwd)"
+  # 'read' without '-r' removes the backslash escapes of the response file.
+  # shellcheck disable=SC2162
+  while IFS= read arg; do
+    out "$arg"
+  done < "$rsp"
 else
   "${HIE_BIOS_GHC:-ghc}" "${HIE_BIOS_GHC_ARGS}" "$@"
 fi

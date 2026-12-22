@@ -499,7 +499,7 @@ cabalTestCases cabalDep extraGhcDep =
         -- This test doesn't hurt for other cases as well, so we enable it for
         -- all configurations.
         testDirectoryM isCabalCradle $ single "a-with-custom/src/MyLib.hs"
-    , expectBrokenOnCabal318 cabalDep $ biosTestCaseAll "loads other packages with multi-repl" $ runTestEnv "cabal-with-custom-setup-old" $ do
+    , biosTestCaseAll "loads other packages with multi-repl" $ runTestEnv "cabal-with-custom-setup-old" $ do
         -- Specifically tests whether cabal 3.16 works as expected with
         -- an older lib:Cabal version that doesn't support '--with-repl'.
         -- This test doesn't hurt for other cases as well, so we enable it for
@@ -797,18 +797,6 @@ ignoreOnWindows :: TestTree -> TestTree
 ignoreOnWindows tt =
   if isWindows
     then ignoreTestBecause "Not supported on windows" tt
-    else tt
-
-expectBrokenOnCabal318 :: ToolDependency -> TestTree -> TestTree
-expectBrokenOnCabal318 td tt =
-  if Just (makeVersion [3,17,0,0]) <= toolVersion td
-    then expectFailBecause
-            ("cabal 3.18 passes all options using response files.\n\
-            If old lib:Cabal versions are used, we can't pass '--keep-temp-files' because the configure step rejects it.\n\
-            Thus, the response files are deleted before we can parse them. Falling back to the ghc shim wrapper doesn't work either\n\
-            since all arguments are passed via response files and we can't see the first argument to be '--interactive' and the wrapper fails.\n\
-            "
-            ) tt
     else tt
 
 expectBrokenBeforeCabal320 :: ToolDependency -> TestTree -> TestTree
