@@ -351,8 +351,12 @@ processCabalLoadMode l cradles progVersions projectFile workDir mc fpc loadStyle
             , maybe True (comp `elem`) mToLoad
             , (projectConfigFromMaybe (cradleRoot cradles) (cabalProjectFile ct)) == projectFile
             ]
-      let compDirs = nubOrd $ [dir | (_,dir,_) <- selected]
-      dynDeps <- concatMapM (liftIO . cabalCradleDependenciesEnclosing projectFile (cradleRoot cradles)) compDirs
+      -- A hie.yaml prefix can name a single file (e.g. app/Main.hs).
+      -- Only the dependency search needs its directory, not cradle selection.
+      compDirs <- liftIO $ forM (nubOrd [path | (_, path, _) <- selected]) $ \path -> do
+        isFile <- doesFileExist path
+        pure $ if isFile then takeDirectory path else path
+      dynDeps <- concatMapM (liftIO . cabalCradleDependenciesEnclosing projectFile (cradleRoot cradles)) (nubOrd compDirs)
       let mergedDeps = nubOrd $ dynDeps ++ concat [ depsYaml | (_, _, depsYaml) <- selected ]
       pure ([comp | (comp,_,_) <- selected], mergedDeps)
 
