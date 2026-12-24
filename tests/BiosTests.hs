@@ -328,6 +328,24 @@ cabalTestCases cabalDep extraGhcDep =
           entries <- listDirectory cacheRoot
           assertBool ("cache entries under the configured dir: " <> show entries)
             (any (\e -> "wrapper" `isInfixOf` e || "dist-" `isPrefixOf` e) entries)
+  , testGroup "Cabal file prefix" $
+      biosTestsForAllModes [LoadUnitsFromCradle, LoadUnitsInferred] $
+        runTestEnv "./nested-cabal" $ do
+          root <- askRoot
+          liftIO $ writeFile (root </> "hie.yaml") $ unlines
+            [ "cradle:"
+            , "  cabal:"
+            , "    - path: ./sub-comp/Lib.hs"
+            , "      component: lib:sub-comp"
+            , "    - path: ./"
+            , "      component: lib:nested-cabal"
+            ]
+          -- The file prefix belongs to a different package from the target.
+          opts <- cabalLoadOptions "MyLib.hs"
+          liftIO $ componentDependencies opts `shouldMatchList`
+            [ "nested-cabal.cabal", "sub-comp" </> "sub-comp.cabal"
+            , "cabal.project", "cabal.project.local"
+            ]
   , biosTestCaseAll "nested-cabal" $ runTestEnv "./nested-cabal" $ do
       attemptCabalSingleTargetLoad "sub-comp/Lib.hs"
       mode <- askLoadMode
