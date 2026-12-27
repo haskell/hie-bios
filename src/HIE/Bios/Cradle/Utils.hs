@@ -10,6 +10,7 @@ module HIE.Bios.Cradle.Utils
   , removeRTS
   , removeVerbosityOpts
   , expandGhcOptionResponseFile
+  , responseFileRelativeTo
   )
   where
 

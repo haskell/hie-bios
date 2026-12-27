@@ -109,6 +109,11 @@ extra-source-files:
   tests/projects/multi-stack/hie.yaml
   tests/projects/multi-stack/multi-stack.cabal
   tests/projects/multi-stack/src/Lib.hs
+  tests/projects/multi-unit-direct/a-1.0.0-inplace
+  tests/projects/multi-unit-direct/a/A.hs
+  tests/projects/multi-unit-direct/c-1.0.0-inplace
+  tests/projects/multi-unit-direct/c/C.hs
+  tests/projects/multi-unit-direct/hie.yaml
   tests/projects/nested-cabal/cabal.project
   tests/projects/nested-cabal/hie.yaml
   tests/projects/nested-cabal/MyLib.hs

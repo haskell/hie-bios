@@ -593,6 +593,10 @@ directTestCases =
       {- tests if both components can be loaded -}
       testDirectoryM isMultiCradle $ single "A.hs"
       testDirectoryM isMultiCradle $ single "B.hs"
+  , biosTestCase "multi-unit-direct" $ runTestEnv "./multi-unit-direct" $ do
+      {- The response files of '-unit' are relative to the cradle, not to
+         the working directory of the test. See #529. -}
+      testDirectoryM isDirectCradle $ single "c/C.hs"
   ]
 
 findCradleTests :: [TestTree]

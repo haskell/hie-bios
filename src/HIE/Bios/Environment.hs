@@ -20,6 +20,7 @@ import qualified GHC.Driver.Monad as G
 
 import qualified GHC.Plugins as G
 import qualified GHC.Unit.Env as G
+import HIE.Bios.Cradle.Utils (responseFileRelativeTo)
 import qualified HIE.Bios.Ghc.Gap as Gap
 import HIE.Bios.Types
 
@@ -63,13 +64,17 @@ initSession' mCacheRoot ComponentOptions {..} = do
     cache_dir <- liftIO $ resolveCacheDirIn opts_hash mCacheRoot
 
     -- Plan:
-    -- - Extract `-unit @resp_file` options if present
+    -- - Extract `-unit @resp_file` options if present, and resolve the
+    --   response files against the component root
     -- - Add the user specified options to a fresh GHC session
     -- - Make all dflags absolute
     -- - Set flags for interactive session
     -- - Reconstruct targets and make them absolute
 
-    let (units,rest) = extractUnits componentOptions
+    -- The response files of the units are relative to the component root,
+    -- not to the working directory of this process. See #529.
+    let (relUnits,rest) = extractUnits componentOptions
+        units = map (responseFileRelativeTo componentRoot) relUnits
 
     let liftGhc m = do
           env <- G.getSession
