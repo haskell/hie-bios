@@ -166,7 +166,7 @@ Otherwise, please open an [issue](https://github.com/mpickering/hie-bios/issues/
 
 #### Ignoring directories
 
-You can combine the [multi-cradle](#multi-cradle) with a [none-cradle](#none-cradle) to ignore all source files in a certain directory. The syntax is a bit verbose:
+You can combine the [multi-cradle](#multi-cradle) with a [none-cradle](#none) to ignore all source files in a certain directory. The syntax is a bit verbose:
 
 ```yaml
 cradle:
@@ -352,7 +352,7 @@ Otherwise, please open an [issue](https://github.com/mpickering/hie-bios/issues/
 
 #### Ignoring directories
 
-You can combine the [multi-cradle](#multi-cradle) with a [none-cradle](#none-cradle) to ignore all source files in a certain directory. The syntax is a bit verbose:
+You can combine the [multi-cradle](#multi-cradle) with a [none-cradle](#none) to ignore all source files in a certain directory. The syntax is a bit verbose:
 
 ```yaml
 cradle:
