@@ -73,19 +73,18 @@ readProcessWithCwd_ l dir cmd args stdinH = do
 -- a 'CradleLoadResult'. Provides better error messages than raw 'readCreateProcess'.
 readProcessWithCwd' :: LogAction IO (WithSeverity Log) -> CreateProcess -> String -> CradleLoadResultT IO String
 readProcessWithCwd' l createdProcess stdinH = do
-  let process = lowerProcessPriority createdProcess
-  eResult <- liftIO $ Exc.try $ readCreateProcessWithExitCode process stdinH
-  liftIO $ l <& LogCreateProcessRun process `WithSeverity` Debug
-  let cmdString = prettyCmdSpec $ cmdspec process
+  eResult <- liftIO $ Exc.try $ readCreateProcessWithExitCode createdProcess stdinH
+  liftIO $ l <& LogCreateProcessRun createdProcess `WithSeverity` Debug
+  let cmdString = prettyCmdSpec $ cmdspec createdProcess
   case eResult of
     Right (ExitSuccess, stdo, _) -> pure stdo
     Right (exitCode, stdo, stde) -> throwCE $
       CradleError [] (Right exitCode)
-        (["Error when calling " <> cmdString, stdo, stde] <> prettyProcessEnv process)
+        (["Error when calling " <> cmdString, stdo, stde] <> prettyProcessEnv createdProcess)
         []
     Left e -> throwCE $
       CradleError [] (Left e)
-        (["Couldn't execute " <> cmdString] <> [Exc.displayException e] <> prettyProcessEnv process)
+        (["Couldn't execute " <> cmdString] <> [Exc.displayException e] <> prettyProcessEnv createdProcess)
         []
 
 
