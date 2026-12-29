@@ -100,7 +100,9 @@ type Outputs = [OutputName]
 type OutputName = String
 
 -- | Lower the CPU priority of a process and the jobs it spawns.
--- On POSIX, child processes inherit the niceness set by @nice@. Windows is
+-- On POSIX, child processes inherit the niceness set by @nice@. This is used
+-- for processes whose output is captured by 'readProcessWithOutputs', while
+-- direct process helpers keep their existing error handling. Windows is
 -- unchanged because the @process@ package exposes no priority API.
 lowerProcessPriority :: CreateProcess -> CreateProcess
 #ifdef mingw32_HOST_OS
