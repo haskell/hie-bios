@@ -182,13 +182,24 @@ processTests =
         runTestEnv "./simple-direct" $ do
           root <- askRoot
           logger <- askLogger
+          baseline <- liftIO readNiceness
           (ex, out, _, _) <-
             liftIO $ readProcessWithOutputs [] logger root cp
           liftIO $ do
             ex @?= ExitSuccess
-            case [n | w <- words (unlines out), (n, "") <- reads @Int w] of
-              [n] -> assertBool ("Expected positive niceness, got " ++ show n) (n > 0)
-              ns -> assertFailure ("Unexpected ps output: " ++ show (out, ns))
+            n <- parseNiceness out
+            assertBool
+              ("Expected niceness lower than parent " ++ show baseline ++ ", got " ++ show n)
+              (n > baseline)
+
+    readNiceness = do
+      out <- readProcess "sh" ["-c", "ps -o nice= -p $$"] ""
+      parseNiceness [out]
+
+    parseNiceness out =
+      case [n | w <- words (unlines out), (n, "") <- reads @Int w] of
+        [n] -> pure n
+        ns -> assertFailure ("Unexpected ps output: " ++ show (out, ns))
 
 environmentTests :: [TestTree]
 environmentTests =
