@@ -99,6 +99,20 @@ getCleanEnvironment = do
 type Outputs = [OutputName]
 type OutputName = String
 
+-- | Lower the CPU priority of a process and the jobs it spawns.
+-- On POSIX, child processes inherit the niceness set by @nice@. Windows is
+-- unchanged because the @process@ package exposes no priority API.
+lowerProcessPriority :: CreateProcess -> CreateProcess
+#ifdef mingw32_HOST_OS
+lowerProcessPriority = id
+#else
+lowerProcessPriority cp = cp
+  { cmdspec = case cmdspec cp of
+      RawCommand cmd args -> RawCommand "nice" (["-n", "10", "--", cmd] ++ args)
+      ShellCommand cmd -> RawCommand "nice" ["-n", "10", "--", "/bin/sh", "-c", cmd]
+  }
+#endif
+
 -- | Call a given process with temp files for the process to write to.
 -- * The process can discover the temp files paths by reading the environment.
 -- * The contents of the temp files are returned by this function, if any.
@@ -115,9 +129,10 @@ readProcessWithOutputs outputNames l workDir cp = flip runContT return $ do
   old_env <- liftIO getCleanEnvironment
   output_files <- traverse (withOutput old_env) outputNames
 
-  let process = cp { env = Just $ output_files ++ fromMaybe old_env (env cp),
-                     cwd = Just workDir
-                    }
+  let process = (lowerProcessPriority cp)
+        { env = Just $ output_files ++ fromMaybe old_env (env cp),
+          cwd = Just workDir
+        }
 
     -- Windows line endings are not converted so you have to filter out `'r` characters
   let loggingConduit = C.decodeUtf8  C..| C.lines C..| C.filterE (/= '\r')
