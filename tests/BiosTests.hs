@@ -30,7 +30,7 @@ import qualified HIE.Bios.Ghc.Gap as Gap
 import HIE.Bios.Process (cacheFileIn)
 import HIE.Bios.Types (CacheDir (..), CacheRootDir (..), LoadMode (..), TargetWithContext (..))
 import System.Directory
-import System.Exit (ExitCode (ExitFailure))
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (addTrailingPathSeparator, makeRelative, normalise, (</>))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
 import System.IO.Error (ioeGetErrorType)
@@ -91,6 +91,7 @@ main = do
       [ testGroup "Find cradle" findCradleTests
       , testGroup "Symlink" symbolicLinkTests
       , testGroup "Cache files" cacheFileTests
+      , ignoreOnWindows $ testGroup "Process" processTests
       , testGroup "Environment" environmentTests
       , testGroup "Loading tests"
         [ testGroup "bios" biosTestCases
@@ -169,6 +170,36 @@ cacheFileTests =
           Left err -> assertFailure $ "cacheFile threw: " <> show err
           Right contents -> assertEqual "cached file contents" payload contents
   ]
+
+processTests :: [TestTree]
+processTests =
+  [ priorityTest "shell commands" $ shell "sh -c 'ps -o nice= -p $$'"
+  , priorityTest "raw commands" $ proc "sh" ["-c", "ps -o nice= -p $$"]
+  ]
+  where
+    priorityTest name cp =
+      biosTestCase ("compilation jobs run at lower priority: " ++ name) $
+        runTestEnv "./simple-direct" $ do
+          root <- askRoot
+          logger <- askLogger
+          baseline <- liftIO readNiceness
+          (ex, out, _, _) <-
+            liftIO $ readProcessWithOutputs [] logger root cp
+          liftIO $ do
+            ex @?= ExitSuccess
+            n <- parseNiceness out
+            assertBool
+              ("Expected niceness lower than parent " ++ show baseline ++ ", got " ++ show n)
+              (n > baseline)
+
+    readNiceness = do
+      out <- readProcess "sh" ["-c", "ps -o nice= -p $$"] ""
+      parseNiceness [out]
+
+    parseNiceness out =
+      case [n | w <- words (unlines out), (n, "") <- reads @Int w] of
+        [n] -> pure n
+        ns -> assertFailure ("Unexpected ps output: " ++ show (out, ns))
 
 environmentTests :: [TestTree]
 environmentTests =
